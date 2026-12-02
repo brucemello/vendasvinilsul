@@ -71,4 +71,5 @@ jobs:
 
       - name: Resumo
         if: always()
-        run: echo "### ${{ matrix.alvo }}: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "### ${{ matrix.alvo }}: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
