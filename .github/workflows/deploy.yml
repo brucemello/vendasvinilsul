@@ -1,0 +1,74 @@
+name: Deploy Apps Script
+
+# Publica o mesmo código nas duas planilhas (Bruce e Taís) a cada push na main.
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', '.github/workflows/deploy.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-apps-script
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy ${{ matrix.alvo }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - alvo: Bruce
+            script_secret: SCRIPT_ID
+            deployment_secret: DEPLOYMENT_ID
+          - alvo: Taís
+            script_secret: SCRIPT_ID_TAIS
+            deployment_secret: DEPLOYMENT_ID_TAIS
+    env:
+      SCRIPT_ID: ${{ secrets[matrix.script_secret] }}
+      DEPLOYMENT_ID: ${{ secrets[matrix.deployment_secret] }}
+      CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Verificar secrets
+        run: |
+          [ -n "$CLASPRC_JSON" ] || { echo "::error::Secret CLASPRC_JSON vazio"; exit 1; }
+          [ -n "$SCRIPT_ID" ]    || { echo "::error::Secret ${{ matrix.script_secret }} vazio"; exit 1; }
+
+      - name: Credenciais do clasp
+        run: |
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+          chmod 600 ~/.clasprc.json
+          jq empty ~/.clasprc.json || { echo "::error::CLASPRC_JSON não é um JSON válido"; exit 1; }
+          # clasp 3 usa "tokens"; o formato antigo (clasp 2) usa "token"
+          if jq -e '.tokens' ~/.clasprc.json > /dev/null; then echo "CLASP_MAJOR=3" >> "$GITHUB_ENV"; else echo "CLASP_MAJOR=2" >> "$GITHUB_ENV"; fi
+
+      - name: Instalar clasp
+        run: |
+          if [ "$CLASP_MAJOR" = "3" ]; then npm i -g @google/clasp@3; else npm i -g @google/clasp@2.4.2; fi
+          clasp --version
+
+      - name: Push do código
+        run: |
+          printf '{"scriptId":"%s","rootDir":"src"}' "$SCRIPT_ID" > .clasp.json
+          clasp push -f
+
+      - name: Atualizar implantação do Web App
+        if: env.DEPLOYMENT_ID != ''
+        run: |
+          DESC="$(git log -1 --pretty=%h) $(git log -1 --pretty=%s | cut -c1-80)"
+          if [ "$CLASP_MAJOR" = "3" ]; then
+            clasp update-deployment "$DEPLOYMENT_ID" -d "$DESC"
+          else
+            clasp deploy -i "$DEPLOYMENT_ID" -d "$DESC"
+          fi
+
+      - name: Resumo
+        if: always()
+        run: echo "### ${{ matrix.alvo }}: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
