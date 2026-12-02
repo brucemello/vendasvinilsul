@@ -433,7 +433,7 @@ function gravarEstoque_(p, id, dataPosicao, modo) {
   if (res.modo === 'PARCIAL') {
     const ult = ultimaPosicaoEstoque_();
     const doArquivo = {}; p.registros.forEach(r => { doArquivo[chaveItemEstoque_(r.empresa, r.local, r.codigo)] = 1; });
-    const mantidas = ult.linhas.filter(r => !doArquivo[chaveItemEstoque_(r[1], r[3], r[5])]).map(r => [dt].concat(r.slice(1, 9)).concat([r[9] || id]));
+    const mantidas = ult.linhas.filter(r => !doArquivo[chaveItemEstoque_(r[1], r[3], r[5])]).map(r => [dt].concat(r.slice(1, 9)).concat([id])); // a posição nova inteira fica com o id deste lote: Desfazer volta à posição anterior
     linhas = mantidas.concat(linhas);
   }
   const n = sh.getLastRow() - 1;
