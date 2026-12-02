@@ -151,6 +151,15 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
 .modal-bg.on{display:flex}
 .modal{background:#fff;border-radius:12px;max-width:720px;width:100%;max-height:90vh;overflow:auto;padding:20px 22px;box-shadow:0 20px 50px rgba(0,0,0,.25)}
 .modal h3{margin:0 0 14px}
+/* tour guiado */
+.tour-bg{position:fixed;inset:0;z-index:95;display:none}
+.tour-bg.on{display:block}
+.tour-bg.escuro{background:rgba(15,23,42,.55)}
+.tour-hl{position:fixed;border-radius:10px;box-shadow:0 0 0 9999px rgba(15,23,42,.55);outline:2px solid #fff;transition:all .2s;pointer-events:none;display:none}
+.tour-box{position:fixed;background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 20px 50px rgba(0,0,0,.3);max-width:360px;transition:top .2s,left .2s}
+.tour-box h4{margin:0 0 6px;font-size:15px;color:var(--brand)}
+.tour-box p{margin:0 0 14px;font-size:13px;color:var(--ink-2);line-height:1.5}
+.tour-box .row{justify-content:flex-end}
 .empty{padding:40px;text-align:center;color:var(--ink-3)}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink-2);margin-bottom:6px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
@@ -188,7 +197,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
   <main>
     <div class="top">
       <div><h1 id="pageTitle">Visão geral</h1><div class="sub" id="pageSub"></div></div>
-      <div class="row"><span class="chip" id="chipCorte">—</span><button class="btn sm" onclick="recarregar()">↻ Atualizar</button></div>
+      <div class="row"><span class="chip" id="chipCorte">—</span><button class="btn sm" onclick="iniciarTour(true)" title="Tour guiado pelas telas">❓ Tour</button><button class="btn sm" onclick="recarregar()">↻ Atualizar</button></div>
     </div>
 
     <div class="filters" id="filters">
@@ -410,6 +419,9 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
 </div>
 
 <div class="modal-bg" id="modal"><div class="modal" id="modalBody"></div></div>
+<div class="tour-bg" id="tourBg"><div class="tour-hl" id="tourHl"></div>
+  <div class="tour-box" id="tourBox" role="dialog" aria-live="polite"><h4 id="tourTit"></h4><p id="tourTxt"></p>
+    <div class="row"><span class="small muted" id="tourNum"></span><span class="sp"></span><button class="btn ghost sm" onclick="fecharTour()">Pular</button><button class="btn sm" id="tourPrev" onclick="passoTour(-1)">← Anterior</button><button class="btn pri sm" id="tourNext" onclick="passoTour(1)">Próximo →</button></div></div></div>
 
 <script>
 /* ===================================================================== API */
@@ -1309,7 +1321,74 @@ function exportarCSV(qual){
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download=qual+'_'+descFiltro().replace(/[^\w]+/g,'_')+'.csv'; a.click();
 }
 
-recarregar();
+/* ---------- TOUR GUIADO */
+// Cada passo: página (opcional), alvo (seletor CSS; vazio = centralizado), título e texto.
+const TOUR = [
+  {t:'Bem-vinda ao Painel de Vendas', x:'Em 2 minutos você conhece cada tela. Use <b>Próximo</b> e <b>Anterior</b> ou as setas do teclado. Dá para rever o tour quando quiser pelo botão <b>❓ Tour</b> no topo.'},
+  {p:'geral', s:'.side nav', t:'Menu', x:'<b>Análise</b> tem as telas de números. <b>Controle</b> tem as automações, a importação, os cadastros e as configurações.'},
+  {p:'geral', s:'#chipCorte', t:'Data de corte', x:'Mostra até quando vão os dados importados. Projeções, giro de estoque e alertas são calculados a partir desta data.'},
+  {p:'geral', s:'#filters', t:'Filtros', x:'Valem para todas as telas de análise: período, gestor, vendedor, unidade, UF, produto, <b>linha</b> (transacional ou industrial) e <b>categoria</b>. <b>Limpar filtros</b> volta ao ano inteiro.'},
+  {p:'geral', s:'#kpis', t:'Números principais', x:'Faturamento contra o ano anterior, divisão entre as linhas, meta e atingimento, projeção do ano, ticket, pedidos, clientes e vendedores com venda.'},
+  {p:'geral', s:'#chMensal', up:2, t:'Mês a mês contra a meta', x:'Barras empilhadas: azul é transacional, verde é industrial. A linha laranja é a meta. Passe o mouse para ver o total e o atingimento do mês.'},
+  {p:'geral', s:'#insights', up:1, t:'Insights automáticos', x:'Frases geradas a partir dos filtros: queda contra o mês anterior, concentração em poucos vendedores, quem está sem vender, peso da linha industrial, modelos em falta.'},
+  {p:'geral', s:'#chGestor', up:2, t:'Clique para filtrar', x:'Clicar numa barra de gestor, unidade, estado ou produto aplica o filtro daquele item em todo o painel.'},
+  {p:'equipe', s:'#tblRanking', up:1, t:'Ranking de vendedores', x:'Faturamento, meta, atingimento e situação: <b>● ativo</b>, <b>▲ alerta</b> ou <b>✖ sem venda</b> há muitos dias. Clique no cabeçalho para ordenar e no nome para filtrar o vendedor.'},
+  {p:'equipe', s:'#heat', up:1, t:'Mapa de calor', x:'Quanto mais escuro, mais o vendedor faturou no mês. Mostra quem vende todo mês e quem vende em picos.'},
+  {p:'produtos', s:'#tblProdutos', up:1, t:'Mix de produtos', x:'Clique no nome de um produto para abrir a <b>análise do equipamento</b>: vendas por mês, estoque por filial, quem vende e principais clientes.'},
+  {p:'metas', s:'#cenarios', up:1, t:'Projeção do ano', x:'Realizado até a data de corte e três cenários de fechamento: conservador, realista e otimista.'},
+  {p:'metas', s:'#mNivel', up:2, t:'Planejar metas', x:'Escolha ano, base, crescimento e <b>nível</b> (geral, linha, gestor, vendedor, unidade ou modelo em unidades). Clique em <b>Gerar proposta</b>, ajuste as células e <b>Salve</b>.'},
+  {p:'estoque', s:'#eBase', up:2, t:'Parâmetros do estoque', x:'Meses do giro médio, horizonte de compra, estoque de segurança, limite de excesso e quais locais contam como disponíveis. Mudar aqui recalcula na hora.'},
+  {p:'estoque', s:'#estKpis', t:'Estoque × demanda', x:'Disponível, cobertura em meses, quanto da demanda do horizonte o estoque atende, modelos em ruptura, risco ou excesso, e a sugestão de compra.'},
+  {p:'estoque', s:'#tblEst', up:1, t:'O que comprar', x:'Cada modelo com situação, giro, disponível, cobertura e quanto comprar. Filtre por situação, exporte em CSV e clique no modelo para ver os detalhes.'},
+  {p:'estoque', s:'#tblTransf', up:1, t:'Transferências', x:'Onde sobra e onde falta o mesmo modelo: mover entre filiais antes de comprar.'},
+  {p:'ia', s:'#iaChips', up:1, t:'Pergunte ao Gemini', x:'Use um botão pronto ou escreva a pergunta. O Gemini recebe só os números agregados com os filtros ativos, sem CPF nem CNPJ.'},
+  {p:'automacoes', s:'#listaAuto', up:1, t:'Automações', x:'E-mails de resumo, cobrança e estoque. Ligue ou desligue na chave, <b>✉ Testar</b> manda só para você, <b>▶ Disparar</b> manda para os destinatários reais e <b>✎</b> edita.'},
+  {p:'importar', s:'#drop', up:1, t:'Importar dados', x:'Arraste o <b>Funil de máquinas</b> todo mês e a <b>planilha de saldos</b> quando atualizar o estoque. O tipo é reconhecido sozinho e o que já existe é ignorado.'},
+  {p:'cadastros', s:'.tabs', t:'Cadastros', x:'Complete o <b>gestor</b> e o e-mail dos vendedores, o <b>custo e prazo</b> dos produtos e a ligação das filiais do estoque com as unidades. Clique em <b>Salvar</b> em cada aba.'},
+  {p:'config', s:'#cEMAIL_GESTORA', up:2, t:'Configurações', x:'E-mail da gestora (destino dos resumos), padrões do estoque e a chave do Gemini.'},
+  {p:'geral', t:'Pronto!', x:'Rotina: importar os relatórios, olhar a Visão geral e o Estoque & compras e deixar as automações cobrando. Rever este tour: botão <b>❓ Tour</b> no topo.'}
+];
+const TOUR_KEY='painelVendasTourVisto';
+function tourVisto(){ try{ return localStorage.getItem(TOUR_KEY)==='1'; }catch(e){ return true; } }
+function marcarTourVisto(){ try{ localStorage.setItem(TOUR_KEY,'1'); }catch(e){} }
+function iniciarTour(daTelaAtual){
+  let i=0;
+  if(daTelaAtual){ const pag=document.querySelector('.page.on').id.slice(2); const k=TOUR.findIndex(s=>s.p===pag); if(k>0) i=k; }
+  S.tour={i}; $('tourBg').classList.add('on'); mostrarPasso();
+  document.addEventListener('keydown',teclaTour);
+}
+function fecharTour(){ $('tourBg').classList.remove('on'); $('tourHl').style.display='none'; S.tour=null; marcarTourVisto(); document.removeEventListener('keydown',teclaTour); }
+function teclaTour(e){ if(!S.tour) return; if(e.key==='ArrowRight'||e.key==='Enter') passoTour(1); else if(e.key==='ArrowLeft') passoTour(-1); else if(e.key==='Escape') fecharTour(); }
+function passoTour(d){ if(!S.tour) return; const n=S.tour.i+d; if(n<0) return; if(n>=TOUR.length) return fecharTour(); S.tour.i=n; mostrarPasso(); }
+function alvoTour(st){ if(!st.s) return null; let el=document.querySelector(st.s); if(!el) return null; for(let k=0;k<(st.up||0)&&el.parentElement;k++) el=el.parentElement; return el.offsetParent===null && el.tagName!=='NAV' ? null : el; }
+function mostrarPasso(){
+  const st=TOUR[S.tour.i];
+  if(st.p){ const atual=document.querySelector('.page.on').id.slice(2); if(atual!==st.p) ir(st.p); }
+  const el=alvoTour(st), hl=$('tourHl'), box=$('tourBox');
+  $('tourTit').textContent=st.t; $('tourTxt').innerHTML=st.x; $('tourNum').textContent=(S.tour.i+1)+' de '+TOUR.length;
+  $('tourPrev').disabled=S.tour.i===0; $('tourNext').textContent=S.tour.i===TOUR.length-1?'Concluir':'Próximo →';
+  const posicionar=()=>{
+    if(!S.tour) return;
+    if(!el){ hl.style.display='none'; $('tourBg').classList.add('escuro'); box.style.left='50%'; box.style.top='50%'; box.style.transform='translate(-50%,-50%)'; return; }
+    $('tourBg').classList.remove('escuro');
+    const r=el.getBoundingClientRect(), pad=6, vw=window.innerWidth, vh=window.innerHeight;
+    Object.assign(hl.style,{display:'block',left:(r.left-pad)+'px',top:(r.top-pad)+'px',width:(r.width+pad*2)+'px',height:(r.height+pad*2)+'px'});
+    box.style.transform='none';
+    const bw=Math.min(360,vw-24), bh=box.offsetHeight||180;
+    let top = r.bottom+14+bh<vh ? r.bottom+14 : (r.top-14-bh>0 ? r.top-14-bh : Math.max(12,vh-bh-12));
+    let left = Math.min(Math.max(12, r.left), vw-bw-12);
+    if(r.width<bw && r.right+14+bw<vw && r.height>bh){ left=r.right+14; top=Math.min(Math.max(12,r.top),vh-bh-12); }
+    box.style.left=left+'px'; box.style.top=top+'px'; box.style.width=bw+'px';
+  };
+  if(el){ // rola para o alvo ficar abaixo da barra de filtros fixa
+    const r=el.getBoundingClientRect(), fb=$('filters'), off=(fb.style.display!=='none' && !fb.contains(el) ? fb.getBoundingClientRect().height+32 : 24);
+    if(r.top<off || r.bottom>window.innerHeight-20){ const alvo=r.height>window.innerHeight-off-40 ? r.top-off : r.top-off-Math.max(0,(window.innerHeight-off-r.height)/2-20); window.scrollTo(0,Math.max(0,window.scrollY+alvo)); } }
+  setTimeout(posicionar,60);
+}
+window.addEventListener('resize',()=>{ if(S.tour) mostrarPasso(); });
+window.addEventListener('scroll',()=>{ if(S.tour){ clearTimeout(S.tourScroll); S.tourScroll=setTimeout(mostrarPasso,80); } },{passive:true});
+
+recarregar().then(()=>{ if(!tourVisto() && S.vendas.length) setTimeout(()=>iniciarTour(false),600); });
 </script>
 </body>
 </html>

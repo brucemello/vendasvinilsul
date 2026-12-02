@@ -47,6 +47,10 @@ Vendas e estoque são ligados pelo **modelo** (F6470, S60600L, G6070…), extra�
 
 **Estoque & compras:** giro médio dos últimos N meses fechados, cobertura, status (ruptura, risco, OK, excesso, sem giro, esporádico, sob encomenda), demanda do horizonte ajustada à meta, sugestão de compra e transferências entre filiais. Industrial (representação) não entra na sugestão de compra.
 
+## Tour guiado
+
+No primeiro acesso com dados, o painel abre um tour de 23 passos pelas telas. Para rever, use o botão **❓ Tour** no topo: ele começa na tela em que você está.
+
 ## Primeiro uso
 
 1. **Importar:** em *Importar dados*, arraste o CSV/Excel exportado do Salesforce, ou cole o link da Google Sheet do relatório. O painel mostra uma pré-visualização (vendas novas, vendas já existentes e período) antes de gravar.
