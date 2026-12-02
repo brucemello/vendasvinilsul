@@ -70,6 +70,11 @@ a{color:var(--brand-2);text-decoration:none}a:hover{text-decoration:underline}
 /* KPI */
 .kpi{padding:14px 16px}
 .kpi .l{font-size:12px;color:var(--ink-2);font-weight:500;display:flex;justify-content:space-between;gap:6px}
+.kpi.clic{cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.kpi.clic:hover{border-color:#9dc8f7;box-shadow:0 2px 8px rgba(27,100,190,.12)}
+.kpi .l .info,.card h3 .info{color:var(--ink-3);font-weight:400;cursor:pointer;margin-left:6px;font-size:13px}
+.kpi .l .info:hover,.card h3 .info:hover{color:var(--brand-2)}
+.tag.clic{cursor:help}
 .kpi .v{font-size:26px;font-weight:700;letter-spacing:-.5px;margin-top:4px;font-variant-numeric:tabular-nums}
 .kpi .d{font-size:12px;color:var(--ink-2);margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .delta{font-weight:600;border-radius:6px;padding:1px 6px;font-size:12px}
@@ -197,7 +202,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
   <main>
     <div class="top">
       <div><h1 id="pageTitle">Visão geral</h1><div class="sub" id="pageSub"></div></div>
-      <div class="row"><span class="chip" id="chipCorte">—</span><button class="btn sm" onclick="iniciarTour(true)" title="Tour guiado pelas telas">❓ Tour</button><button class="btn sm" onclick="recarregar()">↻ Atualizar</button></div>
+      <div class="row"><span class="chip" id="chipCorte">—</span><button class="btn sm" onclick="abrirGlossario()" title="O que significa cada termo e número">📖 Glossário</button><button class="btn sm" onclick="iniciarTour(true)" title="Tour guiado pelas telas">❓ Tour</button><button class="btn sm" onclick="recarregar()">↻ Atualizar</button></div>
     </div>
 
     <div class="filters" id="filters">
@@ -574,6 +579,7 @@ function renderTudo(){
   if (!S.boot) return;
   const pag = document.querySelector('.page.on').id.slice(2);
   $('pageSub').textContent = descFiltro();
+  setTimeout(marcarInfos,0);
   ({geral:renderGeral, equipe:renderEquipe, produtos:renderProdutos, metas:renderMetas, estoque:renderEstoque, ia:renderIA, automacoes:renderAuto, importar:renderImport, cadastros:renderCadastros, config:()=>{}})[pag]();
 }
 const TITULOS = {geral:'Visão geral',equipe:'Equipe & ranking',produtos:'Produtos & clientes',metas:'Metas & projeção',estoque:'Estoque & compras',ia:'Análise com Gemini',automacoes:'Automações',importar:'Importar dados',cadastros:'Cadastros',config:'Configurações'};
@@ -604,7 +610,7 @@ function hbar(id, labels, data, extra={}){
 function aplicarFiltroRapido(campo, valor){ const map={ges:'fGestor',uni:'fUnidade',uf:'fUF',prod:'fProduto',vend:'fVendedor',lin:'fLinha'}; $(map[campo]).value=valor; if(campo==='ges') atualizarVendedores(); lerFiltros(); renderTudo(); toast('Filtro aplicado: '+valor); }
 
 /* ---------- VISÃO GERAL */
-function kpiHTML(l, v, d, extra=''){ return '<div class="card kpi"><div class="l">'+l+'</div><div class="v">'+v+'</div><div class="d">'+(d||'')+'</div>'+extra+'</div>'; }
+function kpiHTML(l, v, d, extra=''){ const tem=achaExplica(String(l).replace(/<[^>]+>/g,'')); return '<div class="card kpi'+(tem?' clic':'')+'"'+(tem?' onclick="if(!event.target.closest(\'a\')) explicarCard(this)" title="Clique para entender este número"':'')+'><div class="l"><span>'+l+'</span>'+(tem?'<span class="info">ⓘ</span>':'')+'</div><div class="v">'+v+'</div><div class="d">'+(d||'')+'</div>'+extra+'</div>'; }
 function delta(a,b){ if(!b) return '<span class="delta eq">sem base</span>'; const x=a/b-1; return '<span class="delta '+(x>0.005?'up':x<-0.005?'dn':'eq')+'">'+(x>0?'▲ ':x<0?'▼ ':'')+pct(Math.abs(x))+'</span>'; }
 function renderGeral(){
   const f=S.f, vs=filtrar(), ant=filtrar({ano:f.ano-1});
@@ -893,7 +899,7 @@ async function salvarMetasGrid(){
 const ST_ORDEM={'Ruptura':0,'Risco':1,'OK':2,'Excesso':3,'Sem giro':4,'Esporádico':5,'Sob encomenda':6,'Sem demanda':7};
 const ST_TAG={'Ruptura':'bad','Risco':'warn','OK':'good','Excesso':'warn','Sem giro':'bad','Esporádico':'neu','Sob encomenda':'neu','Sem demanda':'neu'};
 const ST_IC={'Ruptura':'✖','Risco':'▲','OK':'●','Excesso':'▲','Sem giro':'■','Esporádico':'○','Sob encomenda':'◇','Sem demanda':'—'};
-function stTag(s){ return '<span class="tag '+(ST_TAG[s]||'neu')+'">'+(ST_IC[s]||'')+' '+esc(s)+'</span>'; }
+function stTag(s){ return '<span class="tag clic '+(ST_TAG[s]||'neu')+'" title="O que significa?" onclick="event.stopPropagation();explicar(\''+esc(s)+'\')">'+(ST_IC[s]||'')+' '+esc(s)+'</span>'; }
 function locaisEstoque(){ return [...new Set((S.boot.estoque.linhas||[]).map(l=>String(l[2]).toUpperCase()))].sort(); }
 function paramsEstoque(){
   if(!S.paramsEst){ const c=S.boot.config;
@@ -1381,11 +1387,100 @@ function exportarCSV(qual){
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download=qual+'_'+descFiltro().replace(/[^\w]+/g,'_')+'.csv'; a.click();
 }
 
+/* ---------- EXPLICAÇÕES E GLOSSÁRIO */
+// r = regex que reconhece o título do cartão, do gráfico ou o termo; o = o que é; c = como é calculado; u = como usar
+const EXPLICA = [
+  // números da visão geral
+  {g:'Vendas', r:/^faturamento$/i, n:'Faturamento', o:'Soma do valor das vendas no período e nos filtros escolhidos.', c:'Soma do valor de cada venda. Vindo do funil, é o preço de venda da oportunidade; vindo do relatório de NFs, é o valor da nota. A etiqueta compara com o mesmo período do ano anterior.', u:'Compare com a meta do período ao lado. "Sem base" significa que não há dados do ano anterior para comparar.'},
+  {g:'Vendas', r:/transacional.*industrial/i, n:'Transacional • Industrial', o:'Quanto do faturamento vem de cada linha de equipamento.', c:'Transacional = máquinas de revenda (Vinisul compra e revende). Industrial = máquinas de representação (a Epson fatura direto e a Vinisul representa). Percentual = faturamento da linha ÷ faturamento total.', u:'Use o filtro Linha para ver uma linha só. A industrial tem poucas vendas de valor alto: uma venda a mais ou a menos muda muito o resultado.'},
+  {g:'Metas', r:/^meta do per[ií]odo/i, n:'Meta do período', o:'Meta cadastrada para os meses filtrados e quanto dela já foi atingido.', c:'Soma das metas mensais do período. Usa a meta mais específica que existir para o filtro: vendedor, gestor, unidade, linha ou geral. Atingimento = faturamento ÷ meta.', u:'Sem meta cadastrada aparece "—": cadastre em Metas & projeção. Com filtro de UF, produto ou suprimento a meta não aparece, porque não existe meta nesse nível.'},
+  {g:'Metas', r:/^proje[cç][aã]o/i, n:'Projeção do ano', o:'Estimativa de quanto o ano vai fechar se o ritmo atual continuar.', c:'Realizado até a data de corte + média mensal dos últimos 3 meses fechados × meses que faltam. Em Metas & projeção há também os cenários conservador e otimista.', u:'Se a projeção está abaixo da meta anual, a diferença é o que precisa ser recuperado nos meses restantes.'},
+  {g:'Vendas', r:/^ticket/i, n:'Ticket médio', o:'Valor médio de cada pedido ou nota.', c:'Faturamento ÷ número de pedidos (NFs ou oportunidades).', u:'Ticket subindo com o mesmo número de pedidos indica venda de máquinas maiores ou com menos desconto.'},
+  {g:'Vendas', r:/^notas fiscais|^pedidos/i, n:'Notas fiscais / pedidos', o:'Quantidade de vendas no período e quantidade de itens vendidos.', c:'Conta as NFs (ou oportunidades, quando a fonte é o funil) diferentes. Itens = soma das quantidades.', u:'Mostra volume de negócios fechados, independente do valor.'},
+  {g:'Clientes', r:/^clientes atendidos|^clientes no per/i, n:'Clientes atendidos', o:'Quantos clientes diferentes compraram no período.', c:'Conta os clientes distintos (pelo CNPJ ou, sem ele, pelo nome do cliente na oportunidade). NFs por cliente = pedidos ÷ clientes.', u:'Muitos clientes com 1 compra = base para trabalhar recompra (tintas, upgrade, segunda máquina).'},
+  {g:'Equipe', r:/^vendedores com venda/i, n:'Vendedores com venda', o:'Quantos vendedores fecharam pelo menos uma venda no período, contra os ativos no cadastro.', c:'Conta os vendedores distintos nas vendas filtradas. "Ativos" vem de Cadastros › Vendedores.', u:'A diferença são os vendedores sem venda no período: veja quem são no Ranking.'},
+  {g:'Clientes', r:/^clientes novos$/i, n:'Clientes novos', o:'Clientes cuja primeira compra registrada na base caiu no período.', c:'Para cada cliente, pega a data da primeira compra em toda a base. Se ela está dentro do período, o cliente é novo.', u:'Na primeira importação todos aparecem como novos, porque ainda não há histórico.'},
+  {g:'Clientes', r:/compraram 2\+|recorrente/i, n:'Clientes recorrentes', o:'Clientes com mais de um pedido.', c:'Clientes com 2 ou mais NFs/oportunidades. O valor ao lado é quanto eles representam do faturamento.', u:'Quanto maior, mais a carteira depende de relacionamento. É a venda mais barata de conseguir.'},
+  {g:'Clientes', r:/concentra[cç][aã]o top 10/i, n:'Concentração top 10', o:'Quanto do faturamento vem dos 10 maiores clientes.', c:'Faturamento dos 10 maiores clientes ÷ faturamento total.', u:'Acima de 40% é risco: perder um cliente grande pesa no ano.'},
+  {g:'Vendas', r:/^produtos vendidos/i, n:'Produtos vendidos', o:'Quantos modelos diferentes foram vendidos no período.', c:'Conta os produtos distintos nas vendas filtradas.', u:'Ajuda a ver se a venda está concentrada em poucos modelos.'},
+  // estoque
+  {g:'Estoque', r:/^dispon[ií]vel para venda|^dispon[ií]vel$/i, n:'Disponível para venda', o:'Unidades em estoque que podem ser vendidas agora.', c:'Soma do saldo nos locais marcados como disponíveis (padrão: só ESTOQUE). Potencial = disponível × preço médio de venda de cada modelo. "Outros locais" = show room, demonstração, usados e locação.', u:'Marque ou desmarque os locais no topo da tela para mudar o que conta como disponível.'},
+  {g:'Estoque', r:/^cobertura/i, n:'Cobertura', o:'Por quantos meses o estoque dura no ritmo atual de vendas.', c:'Disponível ÷ giro mensal. Ex.: 6 unidades e giro de 2 por mês = 3 meses de cobertura.', u:'Menor que o prazo de reposição + segurança = risco de faltar. Muito acima do limite de excesso = dinheiro parado.'},
+  {g:'Estoque', r:/estoque . demanda/i, n:'Estoque × demanda', o:'Quanto da venda esperada nos próximos meses o estoque atual consegue atender.', c:'Para cada modelo, o menor valor entre disponível e demanda do horizonte, em reais, somado e dividido pela demanda total em reais.', u:'Abaixo de 100% significa que, sem comprar, vai faltar produto para vender o esperado.'},
+  {g:'Estoque', r:/^ruptura . risco/i, n:'Ruptura • risco', o:'Quantos modelos já faltam (ruptura) e quantos vão faltar antes da reposição chegar (risco).', c:'Ruptura = modelo que vende e está com disponível zero. Risco = cobertura menor que o prazo de reposição + estoque de segurança.', u:'São os primeiros da lista de compra. Veja também as transferências entre filiais.'},
+  {g:'Estoque', r:/^excesso . sem giro/i, n:'Excesso • sem giro', o:'Modelos com estoque acima do necessário e o valor parado.', c:'Excesso = cobertura acima do limite (padrão 6 meses). Sem giro = tem estoque e não vende há mais de 90 dias. Valor = unidades acima do limite × preço médio.', u:'Segure compras desses modelos e pense em campanha, demonstração ou transferência.'},
+  {g:'Estoque', r:/^comprar agora|^sugest[aã]o de compra/i, n:'Comprar agora', o:'Quantas unidades comprar hoje para atender o horizonte de compra sem faltar.', c:'Por modelo: demanda do horizonte + giro durante o prazo de reposição + estoque de segurança − disponível, arredondado para cima. Valor = unidades × custo (ou preço médio de venda, se o custo não estiver cadastrado).', u:'Cadastre custo e prazo de reposição em Cadastros › Produtos para o número ficar mais preciso.'},
+  {g:'Estoque', r:/^metas \d{4} . estoque|plano anual/i, n:'Metas do ano × estoque', o:'Quantas máquinas a meta do ano exige e quanto precisa comprar ao longo do ano.', c:'Meta do ano em reais ÷ ritmo atual = fator da meta. Demanda do modelo no ano = giro × fator × 12, distribuída pela sazonalidade das metas mensais (ou a meta em unidades do modelo, se cadastrada). Comprar = demanda até dezembro + segurança − disponível.', u:'Na tabela, "Acaba em" mostra o mês em que o estoque do modelo termina e "Pedir até" o mês limite para fazer o pedido, descontado o prazo de reposição.'},
+  // gráficos e tabelas
+  {g:'Gráficos', r:/^faturamento mensal/i, n:'Faturamento mensal × meta', o:'Faturamento de cada mês, separado por linha, contra a meta do mês.', c:'Barras empilhadas: azul = transacional, verde = industrial. Linha laranja = meta mensal cadastrada.', u:'Passe o mouse sobre o mês para ver o total e o atingimento.'},
+  {g:'Gráficos', r:/^acumulado/i, n:'Acumulado × meta × projeção', o:'Faturamento somado mês a mês, contra a meta acumulada e a projeção.', c:'Realizado acumulado até a data de corte; projeção = ritmo dos últimos 3 meses fechados aplicado aos meses seguintes.', u:'Se a linha verde termina abaixo da laranja, o ano fecha abaixo da meta mantido o ritmo.'},
+  {g:'Gráficos', r:/^faturamento por gestor/i, n:'Faturamento por gestor', o:'Quanto cada equipe vendeu.', c:'Soma das vendas pelo superior imediato do vendedor (do relatório ou do cadastro).', u:'Clique numa barra para filtrar o painel por aquele gestor.'},
+  {g:'Gráficos', r:/^por unidade/i, n:'Por unidade de venda', o:'Faturamento de cada unidade (VS-SP, VS-PR…).', c:'Soma das vendas pela unidade de venda da oportunidade.', u:'Clique numa barra para filtrar por unidade.'},
+  {g:'Gráficos', r:/^por estado/i, n:'Por estado (UF)', o:'Faturamento por estado do cliente.', c:'Soma das vendas pela UF do cliente (ou da região da oportunidade).', u:'Estados com pouca venda podem indicar espaço para prospecção.'},
+  {g:'Gráficos', r:/^top 10 produtos|^mix de produtos/i, n:'Produtos', o:'Quais modelos mais faturam.', c:'Soma das vendas por produto; preço médio = faturamento ÷ unidades.', u:'Clique no produto para abrir a análise individual do equipamento.'},
+  {g:'Gráficos', r:/^top 15 vendedores|^ranking de vendedores/i, n:'Ranking de vendedores', o:'Vendedores ordenados por faturamento, com meta e situação.', c:'Situação pela última venda: ● ativo (até 30 dias), ▲ alerta, ✖ acima do limite de dias sem venda das Configurações.', u:'Clique no cabeçalho para ordenar e no nome para filtrar o vendedor.'},
+  {g:'Gráficos', r:/^gestores$/i, n:'Gestores', o:'Resultado de cada equipe contra a meta do gestor.', c:'Meta do gestor = meta cadastrada no nível Gestor ou, sem ela, soma das metas dos vendedores da equipe.', u:'Clique no nome para filtrar a equipe.'},
+  {g:'Gráficos', r:/^mapa de calor/i, n:'Mapa de calor', o:'Faturamento de cada vendedor em cada mês.', c:'Quanto mais escura a célula, maior o valor no mês.', u:'Mostra quem vende com regularidade e quem vende em picos.'},
+  {g:'Gráficos', r:/^clientes novos . recorrentes/i, n:'Clientes novos × recorrentes', o:'Quantos clientes compraram em cada mês, separando os novos dos que já tinham comprado.', c:'Novo = primeira compra na base naquele mês.', u:'Muitos novos e poucos recorrentes = vender mais para quem já é cliente.'},
+  {g:'Gráficos', r:/^top clientes/i, n:'Top clientes', o:'Clientes ordenados por faturamento no período.', c:'Soma das vendas por cliente; "novo" = primeira compra dentro do período.', u:'Exporte em CSV para trabalhar a carteira.'},
+  {g:'Gráficos', r:/^estoque dispon[ií]vel . demanda/i, n:'Estoque × demanda (gráfico)', o:'Para cada modelo, quanto há disponível contra quanto deve vender no horizonte.', c:'Azul = disponível. Laranja = demanda do horizonte (giro × fator da meta × meses).', u:'Laranja maior que azul = vai faltar sem compra. Clique no modelo para ver os detalhes.'},
+  {g:'Gráficos', r:/^equipamentos: estoque/i, n:'Tabela de estoque e compras', o:'Cada modelo com situação, giro, estoque, cobertura e quanto comprar.', c:'Veja os termos Giro, Cobertura, Demanda, Comprar agora e as situações (Ruptura, Risco…) no glossário.', u:'Filtre por situação e exporte em CSV para montar o pedido.'},
+  {g:'Gráficos', r:/^quantidade por unidade/i, n:'Quantidade por unidade', o:'Disponível de cada modelo em cada unidade de venda.', c:'Número em negrito = disponível; "+n" em cinza = em outros locais (show room, demonstração, usados, locação). Vermelho = a unidade vendeu o modelo no período e está com zero.', u:'Passe o mouse na célula para ver quantas a unidade vendeu.'},
+  {g:'Gráficos', r:/^estoque por filial/i, n:'Estoque por filial', o:'Total disponível, giro e cobertura de cada unidade.', c:'"Vendem sem estoque" = modelos que a unidade vendeu no período e estão com zero nela.', u:'Clique na unidade para filtrar o painel.'},
+  {g:'Gráficos', r:/^transfer[eê]ncias/i, n:'Transferências entre filiais', o:'Sugestões para mover estoque de onde sobra para onde falta.', c:'Destino = unidade que vende o modelo e está sem estoque (ou acaba antes da reposição). Origem = unidade com sobra acima do limite de excesso.', u:'Resolve a falta sem comprar e reduz estoque parado.'},
+  {g:'Gráficos', r:/^insights/i, n:'Insights automáticos', o:'Frases geradas a partir dos números do filtro.', c:'Regras fixas: atingimento, variação contra o mês anterior, concentração, vendedores sem venda, estoque etc.', u:'Ponto de partida para a análise. Para perguntas abertas, use a Análise com Gemini.'},
+  {g:'Gráficos', r:/^proje[cç][aã]o \d{4}|^proje[cç][aã]o do ano/i, n:'Cenários de projeção', o:'Três estimativas de fechamento do ano.', c:'Conservador = menor média entre a do ano e a dos últimos 3 meses. Realista = média dos últimos 3 meses. Otimista = maior média entre melhor trimestre, ano e últimos 3 meses.', u:'Use o realista como referência e o intervalo para negociar a meta.'},
+  {g:'Metas', r:/^planejamento de metas/i, n:'Planejamento de metas', o:'Monta a proposta de metas de um ano a partir do histórico.', c:'Base = faturamento do ano base (completado com a projeção se o ano não acabou) × (1 + crescimento). A distribuição pelos meses segue a sazonalidade do ano base (ou 12 partes iguais) e, pelas pessoas ou modelos, a participação de cada um no ano base (ou partes iguais).', u:'Gere, ajuste as células, use ±% para subir ou descer uma linha e salve. Metas por Modelo (unidades) alimentam o plano de compras do estoque.'},
+  {g:'Metas', r:/^metas cadastradas/i, n:'Metas cadastradas', o:'Resumo das metas já salvas, por ano e nível.', c:'Soma das metas mensais de cada ano e nível (Geral, Linha, Gestor, Vendedor, Unidade, Modelo).', u:'Para editar, escolha o ano e o nível no planejamento e clique em Carregar metas salvas.'},
+  // termos
+  {g:'Termos', r:/^ruptura$/i, n:'Ruptura', o:'O modelo vende, mas o estoque disponível está zerado.', c:'Giro maior que zero e disponível igual a zero (descontados os locais que não contam como disponíveis).', u:'Cada mês em ruptura é venda perdida. Compre ou transfira já.'},
+  {g:'Termos', r:/^risco$/i, n:'Risco', o:'O estoque vai acabar antes de a reposição chegar.', c:'Cobertura (meses) menor que prazo de reposição + estoque de segurança.', u:'Faça o pedido agora para não entrar em ruptura.'},
+  {g:'Termos', r:/^ok$/i, n:'OK', o:'Estoque suficiente para o prazo de reposição e a segurança.', c:'Cobertura entre o mínimo (reposição + segurança) e o limite de excesso.', u:'Pode haver compra sugerida para cobrir o horizonte inteiro.'},
+  {g:'Termos', r:/^excesso$/i, n:'Excesso', o:'Mais estoque do que o modelo vende no período configurado.', c:'Cobertura acima do limite de excesso (padrão: 6 meses).', u:'Segure compras, faça campanha ou transfira para outra filial.'},
+  {g:'Termos', r:/^sem giro$/i, n:'Sem giro', o:'Tem estoque e não vende há mais de 90 dias.', c:'Giro zero nos meses do cálculo e última venda há mais de 90 dias (ou nunca).', u:'Dinheiro parado: avalie promoção, demonstração, troca com a Epson ou transferência.'},
+  {g:'Termos', r:/^espor[aá]dico$/i, n:'Esporádico', o:'Modelo com uma única venda no período e sem estoque.', c:'Uma venda nos meses do cálculo, disponível zero e sem estoque mínimo cadastrado.', u:'Não sugere compra para estoque: vender sob pedido. Para manter em estoque, cadastre um estoque mínimo.'},
+  {g:'Termos', r:/^sob encomenda$/i, n:'Sob encomenda', o:'Modelo industrial (representação) sem estoque.', c:'Linha Industrial no cadastro de produtos e disponível zero.', u:'Normal: a Epson fatura direto ao cliente. Não entra na sugestão de compra.'},
+  {g:'Termos', r:/^sem demanda$/i, n:'Sem demanda', o:'Não vende e não tem estoque disponível.', c:'Giro zero e disponível zero (pode ter unidade em show room ou demonstração).', u:'Nenhuma ação de compra.'},
+  {g:'Termos', r:/^giro/i, n:'Giro', o:'Quantas unidades do modelo vendem por mês, em média.', c:'Unidades vendidas nos últimos N meses fechados ÷ N (padrão: 6 meses).', u:'Base de todas as contas de estoque. Mude N no topo da tela de estoque.'},
+  {g:'Termos', r:/^demanda/i, n:'Demanda no horizonte', o:'Quantas unidades o modelo deve vender nos próximos meses.', c:'Giro × fator da meta × meses do horizonte. Se houver meta em unidades do modelo, usa a meta.', u:'Comparada com o disponível, diz se vai faltar.'},
+  {g:'Termos', r:/^fator da meta/i, n:'Fator da meta', o:'Quanto a meta pede a mais (ou a menos) que o ritmo atual.', c:'Meta dos meses do horizonte ÷ faturamento médio mensal recente × meses com meta. Sem meta, vale 1.', u:'Fator 1,20 = a meta pede vender 20% acima do ritmo atual, então a demanda de estoque sobe 20%.'},
+  {g:'Termos', r:/^estoque de seguran/i, n:'Estoque de segurança', o:'Folga mínima de estoque para imprevistos.', c:'Giro × meses de segurança (padrão: 1 mês), ou o estoque mínimo do produto, o que for maior.', u:'Aumente para modelos críticos ou com reposição incerta.'},
+  {g:'Termos', r:/^prazo de reposi|^reposi/i, n:'Prazo de reposição', o:'Tempo entre fazer o pedido e o produto chegar.', c:'Dias cadastrados no produto ou o padrão das Configurações (45 dias).', u:'Quanto maior, mais cedo é preciso pedir.'},
+  {g:'Termos', r:/^data de corte/i, n:'Data de corte', o:'Data da venda mais recente importada.', c:'Maior data entre as vendas da base. Aparece no topo: "Dados até …".', u:'Meses antes dela são "meses fechados", usados nas médias e projeções.'},
+  {g:'Termos', r:/^suprimento/i, n:'Suprimento/Peça', o:'Itens que não são máquinas: tintas, kits, cabeças, peças.', c:'Descrição que não começa com "Impressora", "Plotter" ou "Máquina".', u:'O filtro Categoria começa em Equipamento para deixá-los de fora.'},
+  {g:'Termos', r:/^atingimento/i, n:'Atingimento', o:'Quanto da meta já foi realizado.', c:'Realizado ÷ meta do período.', u:'✔ 100% ou mais • ▲ entre 80% e 100% • ✖ abaixo de 80%.'}
+];
+function achaExplica(t){ t=String(t||'').replace(/[ⓘ\s]+$/,'').trim(); return EXPLICA.find(e=>e.r.test(t)); }
+function explicar(titulo, valor, detalhe){
+  const e=achaExplica(titulo);
+  const blocoValor=valor?'<div class="card kpi" style="box-shadow:none;margin-bottom:12px"><div class="l">'+esc(titulo)+'</div><div class="v">'+valor+'</div><div class="d">'+(detalhe||'')+'</div></div>':'';
+  $('modalBody').innerHTML='<div class="row"><h3 style="margin:0">'+(e?esc(e.n):esc(titulo))+'</h3><span class="sp"></span><button class="btn sm" onclick="fecharModal()">✕</button></div><div class="mt">'+blocoValor+
+    (e?'<p><b>O que é.</b> '+e.o+'</p><p><b>Como é calculado.</b> '+e.c+'</p><p><b>Como usar.</b> '+e.u+'</p>':'<p class="muted">Sem explicação cadastrada para este item.</p>')+
+    '</div><div class="row mt"><span class="sp"></span><button class="btn" onclick="abrirGlossario()">📖 Ver glossário completo</button></div>';
+  $('modal').classList.add('on');
+}
+function explicarCard(el){ const card=el.closest('.card'); const l=card.querySelector('.l span'); if(l) explicar(l.textContent, card.querySelector('.v').innerHTML, card.querySelector('.d').innerHTML); else explicar(card.querySelector('h3').textContent); }
+function abrirGlossario(filtro){
+  const grupos=['Termos','Vendas','Metas','Clientes','Equipe','Estoque','Gráficos'];
+  const busca=norm(filtro||'');
+  const lista=EXPLICA.filter(e=>!busca||norm(e.n+' '+e.o).includes(busca));
+  $('modalBody').innerHTML='<div class="row"><h3 style="margin:0">📖 Glossário do painel</h3><span class="sp"></span><input type="text" id="glBusca" placeholder="Buscar termo…" value="'+esc(filtro||'')+'" oninput="abrirGlossario(this.value)"><button class="btn sm" onclick="fecharModal()">✕</button></div>'+
+    grupos.map(g=>{ const it=lista.filter(e=>e.g===g); return it.length?'<h4 style="margin:18px 0 6px;color:var(--brand)">'+g+'</h4>'+it.map(e=>'<details style="border-bottom:1px solid var(--line-2);padding:8px 0"'+(busca?' open':'')+'><summary style="color:var(--ink);font-size:13.5px;font-weight:600">'+esc(e.n)+'</summary><p style="margin:6px 0 2px">'+e.o+'</p><p class="small muted" style="margin:2px 0"><b>Cálculo:</b> '+e.c+'</p><p class="small muted" style="margin:2px 0"><b>Uso:</b> '+e.u+'</p></details>').join(''):''; }).join('')+(lista.length?'':'<div class="empty">Nenhum termo encontrado.</div>');
+  $('modal').classList.add('on');
+  const b=$('glBusca'); if(b&&filtro!=null){ b.focus(); b.setSelectionRange(b.value.length,b.value.length); }
+}
+/** coloca o ⓘ em todo título de gráfico/tabela que tem explicação */
+function marcarInfos(){
+  document.querySelectorAll('.card h3').forEach(h=>{ if(h.querySelector('.info')||h.closest('.modal')) return; if(!achaExplica(h.textContent)) return;
+    const s=document.createElement('span'); s.className='info'; s.textContent='ⓘ'; s.title='Entenda este gráfico'; s.onclick=ev=>{ ev.stopPropagation(); explicar(h.firstChild.textContent); }; h.appendChild(s); });
+}
+
 /* ---------- TOUR GUIADO */
 // Cada passo: página (opcional), alvo (seletor CSS; vazio = centralizado), título e texto.
 const TOUR = [
   {t:'Bem-vinda ao Painel de Vendas', x:'Em 2 minutos você conhece cada tela. Use <b>Próximo</b> e <b>Anterior</b> ou as setas do teclado. Dá para rever o tour quando quiser pelo botão <b>❓ Tour</b> no topo.'},
   {p:'geral', s:'.side nav', t:'Menu', x:'<b>Análise</b> tem as telas de números. <b>Controle</b> tem as automações, a importação, os cadastros e as configurações.'},
+  {p:'geral', s:'button[onclick="abrirGlossario()"]', t:'Entenda cada número', x:'Clique em qualquer cartão de número ou no <b>ⓘ</b> ao lado do título de um gráfico para ver o que ele significa e como é calculado. As etiquetas de situação (ruptura, risco…) também explicam ao clicar. O <b>📖 Glossário</b> reúne todos os termos.'},
   {p:'geral', s:'#chipCorte', t:'Data de corte', x:'Mostra até quando vão os dados importados. Projeções, giro de estoque e alertas são calculados a partir desta data.'},
   {p:'geral', s:'#filters', t:'Filtros', x:'Valem para todas as telas de análise: período, gestor, vendedor, unidade, UF, produto, <b>linha</b> (transacional ou industrial) e <b>categoria</b>. <b>Limpar filtros</b> volta ao ano inteiro.'},
   {p:'geral', s:'#kpis', t:'Números principais', x:'Faturamento contra o ano anterior, divisão entre as linhas, meta e atingimento, projeção do ano, ticket, pedidos, clientes e vendedores com venda.'},
