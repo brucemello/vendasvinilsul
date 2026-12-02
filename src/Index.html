@@ -202,7 +202,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
   <main>
     <div class="top">
       <div><h1 id="pageTitle">Visão geral</h1><div class="sub" id="pageSub"></div></div>
-      <div class="row"><span class="chip" id="chipCorte">—</span><button class="btn sm" id="btnTelaCheia" onclick="telaCheia()" title="Abrir o painel numa aba, ocupando a tela toda">⤢ Tela cheia</button><button class="btn sm" onclick="abrirGlossario()" title="O que significa cada termo e número">📖 Glossário</button><button class="btn sm" onclick="iniciarTour(true)" title="Tour guiado pelas telas">❓ Tour</button><button class="btn sm" onclick="recarregar()">↻ Atualizar</button></div>
+      <div class="row"><span class="chip" id="chipCorte">—</span><button class="btn sm" id="btnTelaCheia" onclick="telaCheia()" title="Abrir o painel numa aba, ocupando a tela toda">⤢ Tela cheia</button><button class="btn sm" onclick="abrirGlossario()" title="O que significa cada termo e número">📖 Glossário</button><button class="btn sm" onclick="abrirAjuda()" title="Tour e tutoriais passo a passo">❓ Ajuda</button><button class="btn sm" onclick="recarregar()">↻ Atualizar</button></div>
     </div>
 
     <div class="filters" id="filters">
@@ -367,7 +367,9 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
       </div>
       <div class="card mt" id="prevCard" style="display:none"><h3>Pré-visualização</h3><div class="hint" id="prevArq"></div>
         <div class="grid g-kpi" id="prevKpis"></div>
-        <div class="row mt" id="prevData" style="display:none"><label class="small muted" style="display:flex;gap:8px;align-items:center">Data da posição do estoque <input type="date" id="dataPosicao"></label><span class="small muted" id="prevDataInfo"></span></div>
+        <div class="row mt" id="prevData" style="display:none"><label class="small muted" style="display:flex;gap:8px;align-items:center">Data da posição do estoque <input type="date" id="dataPosicao" onchange="reanalisarEstoque()"></label>
+          <label class="small muted" style="display:flex;gap:8px;align-items:center">Tipo de atualização <select id="modoEstoque" onchange="reanalisarEstoque()"><option value="COMPLETA">Estoque completo (substitui tudo)</option><option value="PARCIAL">Atualização pontual (só os itens do arquivo)</option></select></label>
+          <span class="small muted" id="prevDataInfo"></span></div>
         <div class="row mt"><button class="btn pri" id="btnConfImp" onclick="confirmarImport()">✔ Confirmar importação</button><button class="btn" onclick="cancelarImport()">Cancelar</button></div></div>
       <div class="card mt"><h3>Histórico de importações</h3><div class="hint">"Desfazer" remove da base todas as linhas daquele lote</div><div class="tbl-wrap" id="tblImp"></div></div>
     </section>
@@ -1304,24 +1306,30 @@ async function processarArquivos(files){
   $('prevKpis').innerHTML='<div class="tbl-wrap" style="grid-column:1/-1"><table class="t"><tr><th>#</th><th>Arquivo</th><th>Tipo</th><th class="n">Linhas lidas</th><th class="n">Novas</th><th class="n">Já existentes</th><th>Resumo</th></tr>'+
     lote.map((x,i)=>x.erro?'<tr><td>'+(i+1)+'</td><td>'+esc(x.nome)+'</td><td colspan="5"><span class="tag bad">✖ '+esc(x.erro)+'</span></td></tr>':
       '<tr><td>'+(i+1)+'</td><td>'+esc(x.nome)+'</td><td><span class="tag neu">'+nomeTipo[x.p.tipo]+'</span></td><td class="n">'+num(x.p.lidas)+'</td><td class="n"><b>'+num(x.p.novas)+'</b></td><td class="n">'+(x.p.tipo==='ESTOQUE'?(x.p.substitui?'substitui a posição':'—'):num((x.p.duplicadas||0)+(x.p.cobertasPorNF||0)))+'</td><td class="small">'+
-      (x.p.tipo==='ESTOQUE'?num(x.p.unidades)+' unidades • '+x.p.modelos+' modelos • '+x.p.filiais+' filiais':(x.p.novas?brlC(x.p.valorNovo)+' • '+dtbr(x.p.de)+' a '+dtbr(x.p.ate):'nada novo')+(x.p.porLinha&&x.p.porLinha.Industrial?' • industrial: '+x.p.porLinha.Industrial.linhas:''))+'</td></tr>').join('')+'</table></div>';
-  $('btnConfImp').disabled=!lote.some(x=>!x.erro && x.p.novas);
+      (x.p.tipo==='ESTOQUE'?(x.p.modo==='PARCIAL'?'<span class="tag warn">atualização pontual</span> '+x.p.alterados+' alterado(s), '+x.p.incluidos+' novo(s) • total '+num(x.p.unidadesUltima)+' → '+num(x.p.unidadesFinal)+' un':num(x.p.unidades)+' unidades • '+x.p.modelos+' modelos • '+x.p.filiais+' filiais'):(x.p.atualizadas?x.p.atualizadas+' atualizada(s) • ':'')+(x.p.novas?brlC(x.p.valorNovo)+' • '+dtbr(x.p.de)+' a '+dtbr(x.p.ate):'nada novo')+(x.p.porLinha&&x.p.porLinha.Industrial?' • industrial: '+x.p.porLinha.Industrial.linhas:''))+'</td></tr>').join('')+'</table></div>';
+  $('btnConfImp').disabled=!lote.some(x=>!x.erro && (x.p.novas||x.p.atualizadas));
   $('prevCard').scrollIntoView({behavior:'smooth'});
 }
-async function preImport(grade,nome){
+function reanalisarEstoque(){ const p=S.pendenteImport; if(p&&p.grade&&p.tipo==='ESTOQUE') preImport(p.grade,p.nome,$('modoEstoque').value); }
+async function preImport(grade,nome,modo){
   S.pendenteImport={grade,nome};
   if(!$('dataPosicao').value) $('dataPosicao').value=S.boot.hoje||new Date().toISOString().slice(0,10);
   loading(true,'Analisando '+grade.length+' linhas…');
-  try{ const p=await api('previsualizarGrade',grade,{dataPosicao:$('dataPosicao').value});
-    S.pendenteImport.tipo=p.tipo;
+  try{ const p=await api('previsualizarGrade',grade,{dataPosicao:$('dataPosicao').value,modoEstoque:modo||''});
+    S.pendenteImport.tipo=p.tipo; S.pendenteImport.modo=p.modo;
     $('prevCard').style.display='block';
     const nomeTipo={NF:'Relatório de NFs (transacional)',FUNIL:'Funil de vendas de máquinas',ESTOQUE:'Saldos de estoque'}[p.tipo];
     $('prevArq').innerHTML='<span class="tag neu">'+nomeTipo+'</span> '+esc(nome)+' • '+grade.length+' linhas no arquivo';
     $('prevData').style.display=p.tipo==='ESTOQUE'?'flex':'none';
     if(p.tipo==='ESTOQUE'){
-      $('prevDataInfo').textContent=p.substitui?'Já existe uma posição nesta data: ela será substituída.':'';
+      $('modoEstoque').value=p.modo;
+      $('prevDataInfo').innerHTML=(p.modoSugerido==='PARCIAL'&&p.modo==='PARCIAL'?'Sugerido: o arquivo tem '+p.filiais+' filial(is) e '+p.lidas+' itens; a última posição ('+dtbr(p.ultimaPosicao)+') tem '+p.filiaisUltima+' filiais e '+p.itensUltima+' itens. ':'')+
+        (p.modo==='COMPLETA'&&p.modoSugerido==='PARCIAL'?'<b style="color:var(--bad)">Atenção: como estoque completo, as filiais e itens que não estão no arquivo ficam zerados nesta posição.</b> ':'')+(p.substitui?'Já existe uma posição nesta data: ela será substituída.':'');
       const loc=Object.entries(p.locais).sort((a,b)=>b[1]-a[1]).map(([k,v])=>k.replace(/^EQ_/,'').toLowerCase().replace(/_/g,' ')+' '+v).join(' • ');
-      $('prevKpis').innerHTML=kpiHTML('Itens de estoque',num(p.lidas),p.modelos+' modelos')+kpiHTML('Unidades',num(p.unidades),loc)+kpiHTML('Filiais',num(p.filiais),'')+kpiHTML('Posição',dtbr(p.dataPosicao),p.substitui?'substitui a existente':'nova posição');
+      $('prevKpis').innerHTML=(p.modo==='PARCIAL'?
+        kpiHTML('Itens no arquivo',num(p.lidas),p.alterados+' alterado(s) • '+p.incluidos+' novo(s) • '+loc)+kpiHTML('Estoque total',num(p.unidadesUltima)+' → '+num(p.unidadesFinal)+' un','última posição de '+dtbr(p.ultimaPosicao)+' com as mudanças do arquivo')+kpiHTML('Resto da posição','mantido',(p.itensUltima-p.alterados)+' item(ns) seguem como estavam'):
+        kpiHTML('Itens de estoque',num(p.lidas),p.modelos+' modelos')+kpiHTML('Unidades',num(p.unidades),loc)+kpiHTML('Filiais',num(p.filiais),''))+
+        kpiHTML('Posição',dtbr(p.dataPosicao),p.substitui?'substitui a existente':'nova posição');
       $('btnConfImp').disabled=!p.lidas;
     } else {
       const lin=Object.entries(p.porLinha||{}).map(([k,v])=>k+': '+v.linhas+' ('+brlC(v.valor)+')').join(' • ');
@@ -1329,8 +1337,9 @@ async function preImport(grade,nome){
         kpiHTML('Novas',num(p.novas),p.novas?'de '+dtbr(p.de)+' a '+dtbr(p.ate):'nada novo')+
         kpiHTML('Já existentes',num(p.duplicadas+(p.cobertasPorNF||0)),(p.cobertasPorNF?p.cobertasPorNF+' revenda(s) já vieram pelas NFs • ':'')+'serão ignoradas')+
         kpiHTML('Valor novo',brlC(p.valorNovo),lin||(p.vendedores+' vendedor(es)'))+
+        (p.atualizadas?kpiHTML('Atualizadas',num(p.atualizadas),'mudaram no Salesforce (data, valor, fase ou vendedor) • '+(p.deltaAtualizadas>=0?'+':'')+brlC(p.deltaAtualizadas)):'')+
         (p.suprimentos?kpiHTML('Suprimentos/peças',num(p.suprimentos),'entram com categoria própria'):'');
-      $('btnConfImp').disabled=!p.novas;
+      $('btnConfImp').disabled=!p.novas&&!p.atualizadas;
     }
     $('prevCard').scrollIntoView({behavior:'smooth'});
   }catch(e){erro(e);} loading(false);
@@ -1340,18 +1349,18 @@ async function confirmarImport(){
   const p=S.pendenteImport; if(!p) return;
   if(p.lote){
     const ok=[], falhas=[];
-    for(const x of p.lote.filter(x=>!x.erro && x.p.novas)){
+    for(const x of p.lote.filter(x=>!x.erro && (x.p.novas||x.p.atualizadas))){
       loading(true,'Importando '+x.nome+'…');
-      try{ const r=await api('importarGrade',x.grade,'Arquivo',x.nome,{dataPosicao:$('dataPosicao').value}); ok.push(r.tipo==='ESTOQUE'?'estoque: '+num(r.unidades)+' un':r.novas+' venda(s) '+brlC(r.valorNovo)); }
+      try{ const r=await api('importarGrade',x.grade,'Arquivo',x.nome,{dataPosicao:$('dataPosicao').value,modoEstoque:x.p.modo||''}); ok.push(r.tipo==='ESTOQUE'?'estoque'+(r.modo==='PARCIAL'?' pontual':'')+': '+num(r.unidadesFinal)+' un':r.novas+' nova(s)'+(r.atualizadas?', '+r.atualizadas+' atualizada(s)':'')+' '+brlC(r.valorNovo)); }
       catch(e){ falhas.push(x.nome+': '+((e&&e.message)||e)); }
     }
     cancelarImport(); await recarregar(); ir('importar'); loading(false);
     return falhas.length?toast('Importados: '+(ok.join(' • ')||'nenhum')+' • Falhas: '+falhas.join(' | '),true):toast('Importados '+ok.length+' arquivo(s): '+ok.join(' • '));
   }
   loading(true,'Importando…');
-  try{ const r=await api('importarGrade',p.grade,'Arquivo',p.nome,{dataPosicao:$('dataPosicao').value}); cancelarImport(); await recarregar();
-    if(r.tipo==='ESTOQUE') toast('Estoque de '+dtbr(r.dataPosicao)+' importado: '+num(r.unidades)+' unidades'+(r.produtosNovos?' • '+r.produtosNovos+' modelo(s) novo(s)':''));
-    else toast(r.novas+' venda(s) importada(s) • '+brlC(r.valorNovo)+(r.substituidas?' • '+r.substituidas+' linha(s) do funil trocadas pelas NFs':'')+(r.equipe&&(r.equipe.vendedoresNovos||r.equipe.gestoresNovos)?' • '+r.equipe.vendedoresNovos+' vendedor(es) novos':''));
+  try{ const r=await api('importarGrade',p.grade,'Arquivo',p.nome,{dataPosicao:$('dataPosicao').value,modoEstoque:p.tipo==='ESTOQUE'?$('modoEstoque').value:''}); cancelarImport(); await recarregar();
+    if(r.tipo==='ESTOQUE') toast('Estoque de '+dtbr(r.dataPosicao)+(r.modo==='PARCIAL'?' atualizado (pontual): '+r.alterados+' alterado(s), '+r.incluidos+' novo(s), total '+num(r.unidadesFinal)+' un':' importado: '+num(r.unidades)+' unidades')+(r.produtosNovos?' • '+r.produtosNovos+' modelo(s) novo(s)':''));
+    else toast(r.novas+' venda(s) nova(s)'+(r.atualizadas?' • '+r.atualizadas+' atualizada(s)':'')+' • '+brlC(r.valorNovo)+(r.substituidas?' • '+r.substituidas+' linha(s) do funil trocadas pelas NFs':'')+(r.equipe&&(r.equipe.vendedoresNovos||r.equipe.gestoresNovos)?' • '+r.equipe.vendedoresNovos+' vendedor(es) novos':''));
     ir('importar'); }
   catch(e){erro(e);} loading(false);
 }
@@ -1529,10 +1538,70 @@ function telaCheia(){
 }
 ajustarJanela();
 
+
+/* ---------- TUTORIAIS (passo a passo com exemplo) */
+// a = ação executada antes do passo (prepara a tela do exemplo); fim = ao fechar
+function exemploImportacao(){
+  if(!$('dataPosicao').value) $('dataPosicao').value=S.boot.hoje||new Date().toISOString().slice(0,10);
+  S.pendenteImport={exemplo:true};
+  $('prevCard').style.display='block';
+  $('prevArq').innerHTML='<span class="tag warn">EXEMPLO</span> 2 arquivos • serão importados nesta ordem';
+  $('prevData').style.display='flex'; $('modoEstoque').value='COMPLETA'; $('prevDataInfo').textContent='';
+  $('prevKpis').innerHTML='<div class="tbl-wrap" style="grid-column:1/-1"><table class="t"><tr><th>#</th><th>Arquivo</th><th>Tipo</th><th class="n">Linhas lidas</th><th class="n">Novas</th><th class="n">Já existentes</th><th>Resumo</th></tr>'+
+    '<tr><td>1</td><td>Funil de Vendas de Máquinas Geral.xlsx</td><td><span class="tag neu">Funil de máquinas</span></td><td class="n">372</td><td class="n"><b>16</b></td><td class="n">354</td><td class="small">2 atualizada(s) • R$ 1,1 mi • 01/12 a 15/12 • industrial: 1</td></tr>'+
+    '<tr><td>2</td><td>Planilha Saldos Equipamentos.xlsx</td><td><span class="tag neu">Saldos de estoque</span></td><td class="n">104</td><td class="n"><b>104</b></td><td class="n">—</td><td class="small">151 unidades • 31 modelos • 8 filiais</td></tr></table></div>';
+  $('btnConfImp').disabled=true;
+}
+const TUTORIAIS={
+  geral:{nome:'Tour geral do painel', passos:()=>TOUR},
+  importar:{nome:'Como importar os relatórios', passos:()=>[
+    {p:'importar', t:'Como importar', x:'Todo mês você importa o <b>Funil de Vendas de Máquinas</b> e, quando atualizar o estoque, a <b>Planilha de Saldos</b>. São 5 passos. Este tutorial mostra um exemplo e <b>não grava nada</b>.'},
+    {p:'importar', s:'#drop', up:1, t:'1. Exporte e selecione os arquivos', x:'Exporte do Salesforce o relatório completo (ou só o mês) em Excel ou CSV. Clique nesta área e, na janela do Windows, segure <b>Ctrl</b> e clique nos dois arquivos. Também pode arrastar os dois para cá.'},
+    {p:'importar', s:'#prevCard', a:exemploImportacao, t:'2. Confira a pré-visualização', x:'Cada arquivo aparece numa linha com o tipo reconhecido. <b>Novas</b> = vendas que ainda não estão na base. <b>Já existentes</b> = serão ignoradas. <b>Atualizadas</b> = vendas que mudaram no Salesforce (data de faturamento, valor, fase) e serão corrigidas, sem duplicar.'},
+    {p:'importar', s:'#prevData', t:'3. Estoque: data e tipo de atualização', x:'Informe a <b>data da posição</b> (o dia em que o saldo foi tirado). <b>Estoque completo</b> substitui tudo. <b>Atualização pontual</b> troca só os itens do arquivo (mesma filial, local e código) e mantém o resto. O painel sugere o tipo sozinho quando o arquivo é bem menor que o último.'},
+    {p:'importar', s:'#btnConfImp', t:'4. Confirme', x:'Clique em <b>Confirmar importação</b>. Os arquivos entram em sequência e no fim aparece o resultado de cada um. (No exemplo o botão está desligado.)'},
+    {p:'importar', s:'#tblImp', up:1, a:()=>cancelarImport(), t:'5. Histórico e Desfazer', x:'Cada importação fica registrada aqui. Errou? Clique em <b>Desfazer</b> na linha do lote: as vendas novas daquele lote saem da base.'},
+    {p:'importar', t:'Vendas de dezembro e ajustes pontuais', x:'<b>Vendas novas</b>: importe o relatório de novo, completo ou só do mês. O que já existe é ignorado e o que mudou é atualizado.<br><b>Estoque pontual</b>: uma planilha com só alguns itens ou uma filial, com a mesma estrutura de colunas, em modo "Atualização pontual". Saldo 0 zera o item.'}
+  ]},
+  metas:{nome:'Como criar as metas (com exemplo)', passos:()=>[
+    {p:'metas', s:'#cenarios', up:1, t:'Comece pela projeção', x:'Antes de definir a meta, veja onde o ano vai fechar. Os três cenários ajudam a escolher um crescimento realista. Este tutorial monta um exemplo na tela e <b>não salva nada</b>.'},
+    {p:'metas', s:'#mAno', up:2, a:()=>{ const c=infoCorte(); $('mAno').value=(c?c.y:new Date().getFullYear())+1; if([...$('mBase').options].length) $('mBase').selectedIndex=0; $('mCresc').value=15; $('mNivel').value='Geral'; $('mSaz').value='hist'; $('mDist').value='share'; }, t:'1. Preencha os parâmetros', x:'Exemplo já preenchido: <b>meta do ano que vem</b>, com base no ano atual, <b>15% de crescimento</b>, nível <b>Geral</b> e <b>sazonalidade histórica</b> (cada mês pesa o mesmo que pesou no ano base).'},
+    {p:'metas', s:'#gridMetas', a:()=>gerarProposta(), t:'2. Gere a proposta', x:'Ao clicar em <b>Gerar proposta</b>, aparece a meta de cada mês. O texto azul acima da tabela mostra a conta: base do ano (completada com a projeção dos meses que faltam) × 1,15.'},
+    {p:'metas', s:'#gridMetas', t:'3. Ajuste o que quiser', x:'Digite em qualquer célula para mudar um mês. O botão <b>±%</b> no fim da linha sobe ou desce a linha inteira; o da linha Total ajusta tudo.'},
+    {p:'metas', s:'#gridMetas', a:()=>{ $('mNivel').value='Linha'; gerarProposta(); }, t:'4. Meta por linha', x:'Mudando o nível para <b>Linha</b>, a mesma meta é dividida entre <b>Transacional</b> e <b>Industrial</b> pela participação de cada uma. Assim o painel mostra a meta certa quando você filtra uma linha.'},
+    {p:'metas', s:'#gridMetas', a:()=>{ $('mNivel').value='Vendedor'; gerarProposta(); }, t:'5. Meta por vendedor', x:'No nível <b>Vendedor</b>, cada vendedor ativo recebe a meta proporcional ao que vendeu no ano base (quem não vendeu fica com zero: ajuste à mão). Essas metas aparecem no ranking e nas cobranças automáticas.'},
+    {p:'metas', s:'#gridMetas', a:()=>{ $('mNivel').value='Modelo'; gerarProposta(); }, t:'6. Meta por modelo (unidades)', x:'No nível <b>Modelo</b>, a meta é em <b>quantidade de máquinas</b> por modelo, com o valor estimado ao lado. É ela que diz ao Estoque & compras quantas unidades comprar de cada modelo.'},
+    {p:'metas', s:'#btnSalvarMetas', t:'7. Salve cada nível', x:'Depois de conferir, clique em <b>Salvar metas</b>. Cada nível é salvo separado: dá para ter Geral, Linha, Vendedor e Modelo ao mesmo tempo. Para mudar depois, escolha ano e nível e clique em <b>Carregar metas salvas</b>.'},
+    {p:'metas', s:'#resumoMetas', up:1, a:()=>{ $('mNivel').value='Geral'; }, t:'Pronto', x:'As metas salvas aparecem aqui. Com as metas do ano seguinte salvas, a tela <b>Estoque & compras</b> calcula o que comprar no ano. Neste tutorial nada foi salvo.'}
+  ]},
+  compras:{nome:'Como saber o que comprar', passos:()=>[
+    {p:'estoque', s:'#eAnoMeta', up:2, t:'1. Parâmetros', x:'Escolha o <b>ano das metas</b> para o plano anual e, se quiser, ajuste o giro médio, o horizonte de compra e a segurança. Mudar aqui recalcula na hora.'},
+    {p:'estoque', s:'#estKpis', t:'2. Resposta rápida', x:'<b>Comprar agora</b> = o que pedir hoje para os próximos meses. <b>Metas do ano × estoque</b> = quanto a meta pede no ano e quanto comprar ao longo dele. Clique num cartão para ver a conta.'},
+    {p:'estoque', s:'#tblEst', up:1, t:'3. Modelo a modelo', x:'Na tabela: <b>Comprar agora</b>, <b>Comprar até dezembro</b> (ou "não precisa"), <b>Acaba em</b> (mês em que o estoque termina) e <b>Pedir até</b> (mês limite do pedido, descontado o prazo de reposição). Clique na etiqueta de situação para entender.'},
+    {p:'estoque', s:'#tblEstMatriz', up:1, t:'4. Onde está cada unidade', x:'Quantidade de cada modelo em cada unidade. Vermelho = a unidade vende o modelo e está com zero.'},
+    {p:'estoque', s:'#tblTransf', up:1, t:'5. Antes de comprar, transfira', x:'Se uma filial tem sobra e outra está sem, mover resolve sem gastar.'},
+    {p:'estoque', t:'Dica', x:'Para o cálculo ficar preciso, cadastre <b>custo</b> e <b>prazo de reposição</b> dos modelos em Cadastros › Produtos e salve as <b>metas por modelo</b>.'}
+  ]}
+};
+function abrirAjuda(){
+  $('modalBody').innerHTML='<div class="row"><h3 style="margin:0">❓ Ajuda</h3><span class="sp"></span><button class="btn sm" onclick="fecharModal()">✕</button></div><p class="muted small">Tutoriais passo a passo na própria tela. Nada é gravado durante os tutoriais.</p>'+
+    '<div class="grid mt" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">'+
+    [['geral','🧭','Tour geral do painel','Conheça cada tela em 2 minutos'],['importar','📥','Como importar','Funil, estoque, vendas de dezembro e ajustes pontuais'],['metas','🎯','Como criar as metas','Exemplo montado na tela: geral, linha, vendedor e modelo'],['compras','📦','Como saber o que comprar','Comprar agora, plano do ano, transferências']]
+      .map(([k,ic,t,d])=>'<button class="card" style="text-align:left;cursor:pointer;border:1px solid var(--line)" onclick="fecharModal();iniciarTutorial(\''+k+'\')"><div style="font-size:22px">'+ic+'</div><b>'+t+'</b><div class="small muted">'+d+'</div></button>').join('')+
+    '</div><div class="row mt"><button class="btn" onclick="abrirGlossario()">📖 Glossário de termos</button></div>';
+  $('modal').classList.add('on');
+}
+function iniciarTutorial(nome, daTelaAtual){
+  const lista=TUTORIAIS[nome].passos(); let i=0;
+  if(daTelaAtual){ const pag=document.querySelector('.page.on').id.slice(2); const k=lista.findIndex(s=>s.p===pag); if(k>0) i=k; }
+  S.tour={i,lista,nome}; $('tourBg').classList.add('on'); mostrarPasso();
+  document.addEventListener('keydown',teclaTour);
+}
+
 /* ---------- TOUR GUIADO */
 // Cada passo: página (opcional), alvo (seletor CSS; vazio = centralizado), título e texto.
 const TOUR = [
-  {t:'Bem-vinda ao Painel de Vendas', x:'Em 2 minutos você conhece cada tela. Use <b>Próximo</b> e <b>Anterior</b> ou as setas do teclado. Dá para rever o tour quando quiser pelo botão <b>❓ Tour</b> no topo.'},
+  {t:'Bem-vinda ao Painel de Vendas', x:'Em 2 minutos você conhece cada tela. Use <b>Próximo</b> e <b>Anterior</b> ou as setas do teclado. No botão <b>❓ Ajuda</b> (topo) ficam este tour e os tutoriais: como importar, como criar metas e como saber o que comprar.'},
   {p:'geral', s:'.side nav', t:'Menu', x:'<b>Análise</b> tem as telas de números. <b>Controle</b> tem as automações, a importação, os cadastros e as configurações.'},
   {p:'geral', s:'button[onclick="abrirGlossario()"]', t:'Entenda cada número', x:'Clique em qualquer cartão de número ou no <b>ⓘ</b> ao lado do título de um gráfico para ver o que ele significa e como é calculado. As etiquetas de situação (ruptura, risco…) também explicam ao clicar. O <b>📖 Glossário</b> reúne todos os termos.'},
   {p:'geral', s:'#chipCorte', t:'Data de corte', x:'Mostra até quando vão os dados importados. Projeções, giro de estoque e alertas são calculados a partir desta data.'},
@@ -1555,27 +1624,24 @@ const TOUR = [
   {p:'importar', s:'#drop', up:1, t:'Importar dados', x:'Arraste o <b>Funil de máquinas</b> todo mês e a <b>planilha de saldos</b> quando atualizar o estoque. O tipo é reconhecido sozinho e o que já existe é ignorado.'},
   {p:'cadastros', s:'.tabs', t:'Cadastros', x:'Complete o <b>gestor</b> e o e-mail dos vendedores, o <b>custo e prazo</b> dos produtos e a ligação das filiais do estoque com as unidades. Clique em <b>Salvar</b> em cada aba.'},
   {p:'config', s:'#cEMAIL_GESTORA', up:2, t:'Configurações', x:'E-mail da gestora (destino dos resumos), padrões do estoque e a chave do Gemini.'},
-  {p:'geral', t:'Pronto!', x:'Rotina: importar os relatórios, olhar a Visão geral e o Estoque & compras e deixar as automações cobrando. Rever este tour: botão <b>❓ Tour</b> no topo.'}
+  {p:'geral', t:'Pronto!', x:'Rotina: importar os relatórios, olhar a Visão geral e o Estoque & compras e deixar as automações cobrando. Tutoriais com exemplo (importar, metas, compras): botão <b>❓ Ajuda</b> no topo.'}
 ];
 const TOUR_KEY='painelVendasTourVisto';
 function tourVisto(){ try{ return localStorage.getItem(TOUR_KEY)==='1'; }catch(e){ return true; } }
 function marcarTourVisto(){ try{ localStorage.setItem(TOUR_KEY,'1'); }catch(e){} }
-function iniciarTour(daTelaAtual){
-  let i=0;
-  if(daTelaAtual){ const pag=document.querySelector('.page.on').id.slice(2); const k=TOUR.findIndex(s=>s.p===pag); if(k>0) i=k; }
-  S.tour={i}; $('tourBg').classList.add('on'); mostrarPasso();
-  document.addEventListener('keydown',teclaTour);
-}
-function fecharTour(){ $('tourBg').classList.remove('on'); $('tourHl').style.display='none'; S.tour=null; marcarTourVisto(); document.removeEventListener('keydown',teclaTour); }
+function iniciarTour(daTelaAtual){ iniciarTutorial('geral', daTelaAtual); }
+function fecharTour(){ const era=S.tour&&S.tour.nome; $('tourBg').classList.remove('on'); $('tourHl').style.display='none'; S.tour=null; marcarTourVisto(); document.removeEventListener('keydown',teclaTour);
+  if(era==='importar' && S.pendenteImport && S.pendenteImport.exemplo) cancelarImport(); }
 function teclaTour(e){ if(!S.tour) return; if(e.key==='ArrowRight'||e.key==='Enter') passoTour(1); else if(e.key==='ArrowLeft') passoTour(-1); else if(e.key==='Escape') fecharTour(); }
-function passoTour(d){ if(!S.tour) return; const n=S.tour.i+d; if(n<0) return; if(n>=TOUR.length) return fecharTour(); S.tour.i=n; mostrarPasso(); }
+function passoTour(d){ if(!S.tour) return; const n=S.tour.i+d; if(n<0) return; if(n>=S.tour.lista.length) return fecharTour(); S.tour.i=n; mostrarPasso(); }
 function alvoTour(st){ if(!st.s) return null; let el=document.querySelector(st.s); if(!el) return null; for(let k=0;k<(st.up||0)&&el.parentElement;k++) el=el.parentElement; return el.offsetParent===null && el.tagName!=='NAV' ? null : el; }
 function mostrarPasso(){
-  const st=TOUR[S.tour.i];
+  const L=S.tour.lista, st=L[S.tour.i];
+  if(st.a && !S.tour.rodou){ try{ st.a(); }catch(e){ console.error(e); } }
   if(st.p){ const atual=document.querySelector('.page.on').id.slice(2); if(atual!==st.p) ir(st.p); }
   const el=alvoTour(st), hl=$('tourHl'), box=$('tourBox');
-  $('tourTit').textContent=st.t; $('tourTxt').innerHTML=st.x; $('tourNum').textContent=(S.tour.i+1)+' de '+TOUR.length;
-  $('tourPrev').disabled=S.tour.i===0; $('tourNext').textContent=S.tour.i===TOUR.length-1?'Concluir':'Próximo →';
+  $('tourTit').textContent=st.t; $('tourTxt').innerHTML=st.x; $('tourNum').textContent=(S.tour.i+1)+' de '+L.length;
+  $('tourPrev').disabled=S.tour.i===0; $('tourNext').textContent=S.tour.i===L.length-1?'Concluir':'Próximo →';
   const posicionar=()=>{
     if(!S.tour) return;
     if(!el){ hl.style.display='none'; $('tourBg').classList.add('escuro'); box.style.left='50%'; box.style.top='50%'; box.style.transform='translate(-50%,-50%)'; return; }
@@ -1594,8 +1660,9 @@ function mostrarPasso(){
     if(r.top<off || r.bottom>window.innerHeight-20){ const alvo=r.height>window.innerHeight-off-40 ? r.top-off : r.top-off-Math.max(0,(window.innerHeight-off-r.height)/2-20); window.scrollTo(0,Math.max(0,window.scrollY+alvo)); } }
   setTimeout(posicionar,60);
 }
-window.addEventListener('resize',()=>{ if(S.tour) mostrarPasso(); });
-window.addEventListener('scroll',()=>{ if(S.tour){ clearTimeout(S.tourScroll); S.tourScroll=setTimeout(mostrarPasso,80); } },{passive:true});
+function reposicionarTour(){ if(!S.tour) return; S.tour.rodou=true; try{ mostrarPasso(); } finally { if(S.tour) S.tour.rodou=false; } }
+window.addEventListener('resize',reposicionarTour);
+window.addEventListener('scroll',()=>{ if(S.tour){ clearTimeout(S.tourScroll); S.tourScroll=setTimeout(reposicionarTour,80); } },{passive:true});
 
 recarregar().then(()=>{ if(!tourVisto() && S.vendas.length) setTimeout(()=>iniciarTour(false),600); });
 </script>

@@ -47,9 +47,14 @@ Vendas e estoque são ligados pelo **modelo** (F6470, S60600L, G6070…), extra�
 
 **Estoque & compras:** giro médio dos últimos N meses fechados, cobertura, status (ruptura, risco, OK, excesso, sem giro, esporádico, sob encomenda), demanda do horizonte ajustada à meta, sugestão de compra e transferências entre filiais. Industrial (representação) não entra na sugestão de compra.
 
-## Tour guiado
+## Ajuda dentro do painel
 
-No primeiro acesso com dados, o painel abre um tour de 23 passos pelas telas. Para rever, use o botão **❓ Tour** no topo: ele começa na tela em que você está.
+Botão **❓ Ajuda** no topo: tour geral (abre sozinho no primeiro acesso) e tutoriais com exemplo na tela — como importar, como criar metas e como saber o que comprar. Cada número e gráfico tem **ⓘ** com a explicação, e o **📖 Glossário** reúne os termos.
+
+## Atualizações pontuais
+
+- **Vendas:** reimporte o funil (completo ou só o mês). Linhas iguais são ignoradas; linhas cuja data, valor, fase ou vendedor mudaram no Salesforce são **atualizadas** (a oportunidade + produto identificam a linha).
+- **Estoque:** modo **Estoque completo** substitui a posição; **Atualização pontual** parte da última posição e troca só os itens do arquivo (mesma filial + local + código). Saldo 0 zera o item. O painel sugere o modo quando o arquivo é bem menor que a última posição.
 
 ## Primeiro uso
 

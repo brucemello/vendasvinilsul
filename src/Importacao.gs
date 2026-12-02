@@ -233,50 +233,67 @@ function parseSalesforceGrid_(values) { return parseNF_(values); }
 // ---------------------------------------------------------------- chaves e dedupe
 
 function chaveVenda_(r) {
-  if (r.fonte === 'Funil') return ['FUNIL', norm_(r.opp), norm_(r.produto), r.data, Number(r.vt).toFixed(2)].join('|');
+  // funil: a oportunidade + o produto identificam a linha (data e valor podem mudar no Salesforce e são atualizados)
+  if (r.fonte === 'Funil') return ['FUNIL', norm_(r.opp), norm_(r.produto)].join('|');
   return [r.nf, r.codigo, norm_(r.vendedor), r.data, Number(r.vt).toFixed(2)].join('|');
 }
 const chaveOppModelo_ = (opp, modelo) => norm_(opp) + '|' + String(modelo || '').toUpperCase();
+const chaveOppProduto_ = (opp, produto) => norm_(opp) + '|' + norm_(produto);
 
-/** Lê chaves e oportunidades já gravadas na base. */
+/** Lê chaves, oportunidades das NFs e as linhas do funil já gravadas (para atualizar em vez de duplicar). */
 function estadoBase_() {
   const sh = sheet_(SH.BASE);
   const n = sh.getLastRow() - 1;
-  const chaves = {}, oppNF = {};
+  const chaves = {}, oppNF = {}, funil = {};
   if (n > 0) {
-    sh.getRange(2, 1, n, HDR.Base_Vendas.length).getValues().forEach(r => {
+    sh.getRange(2, 1, n, HDR.Base_Vendas.length).getValues().forEach((r, i) => {
       chaves[r[0]] = 1;
       if (String(r[20] || 'NF') === 'NF' && r[16]) oppNF[chaveOppModelo_(r[16], r[22] || modelo_(r[8]))] = 1;
+      if (String(r[20]) === 'Funil') { const k = chaveOppProduto_(r[16], r[8]); (funil[k] = funil[k] || []).push({ idx: i, row: r }); }
     });
   }
-  return { chaves: chaves, oppNF: oppNF };
+  return { chaves: chaves, oppNF: oppNF, funil: funil };
 }
 
-/** Separa o que entra, o que já existe e o que é duplicado entre NF e funil. */
+/** Campos do funil que, se mudarem no Salesforce, atualizam a linha já gravada. */
+function mudouFunil_(row, r) {
+  const iso = row[1] instanceof Date ? fmtDate_(row[1]) : String(row[1]).slice(0, 10);
+  return iso !== r.data || Math.abs((Number(row[13]) || 0) - r.vt) > 0.005 || String(row[4]) !== r.vendedor ||
+    String(row[23] || '') !== r.fase || String(row[19] || '') !== r.linha || String(row[6] || '') !== r.unidade || Number(row[11]) !== r.qtd;
+}
+
+/** Separa o que entra, o que atualiza, o que já existe e o que é duplicado entre NF e funil. */
 function classificar_(p) {
   const est = estadoBase_();
-  const vistos = {}, novas = [], jaNaBase = [], cobertasPorNF = [];
+  const vistos = {}, novas = [], jaNaBase = [], cobertasPorNF = [], atualizar = [];
   const oppNFArquivo = {};
   if (p.tipo === 'NF') p.registros.forEach(r => { if (r.opp) oppNFArquivo[chaveOppModelo_(r.opp, r.modelo)] = 1; });
   p.registros.forEach(r => {
     let k = chaveVenda_(r);
-    // mesma oportunidade com dois itens iguais no funil: numera para não perder
-    if (p.tipo === 'FUNIL') { let n = 1; while (vistos[k + '#' + n]) n++; k = k + '#' + n; }
-    else if (vistos[k]) return;
-    vistos[k] = 1; r.chave = k;
-    if (est.chaves[k]) { jaNaBase.push(r); return; }
+    if (p.tipo === 'FUNIL') {
+      // mesma oportunidade com o mesmo produto em várias linhas: a 1ª casa com a 1ª gravada, a 2ª com a 2ª…
+      let n = 1; while (vistos[k + '#' + n]) n++; k = k + '#' + n; vistos[k] = 1; r.chave = k;
+      const exist = (est.funil[chaveOppProduto_(r.opp, r.produto)] || [])[n - 1];
+      if (exist) { if (mudouFunil_(exist.row, r)) atualizar.push({ idx: exist.idx, r: r, antes: exist.row }); else jaNaBase.push(r); return; }
+    } else {
+      if (vistos[k]) return;
+      vistos[k] = 1; r.chave = k;
+      if (est.chaves[k]) { jaNaBase.push(r); return; }
+    }
     if (r.fonte === 'Funil' && r.linha === 'Transacional' && est.oppNF[chaveOppModelo_(r.opp, r.modelo)]) { cobertasPorNF.push(r); return; }
     novas.push(r);
   });
-  return { novas: novas, jaNaBase: jaNaBase, cobertasPorNF: cobertasPorNF, oppNFArquivo: oppNFArquivo };
+  return { novas: novas, jaNaBase: jaNaBase, cobertasPorNF: cobertasPorNF, atualizar: atualizar, oppNFArquivo: oppNFArquivo };
 }
 
 function resumoVendas_(p, c) {
   const datas = c.novas.map(r => r.data).sort();
   const porLinha = {};
   c.novas.forEach(r => { const k = r.linha; porLinha[k] = porLinha[k] || { qtd: 0, valor: 0, linhas: 0 }; porLinha[k].linhas++; porLinha[k].qtd += r.qtd; porLinha[k].valor += r.vt; });
+  const deltaAtual = c.atualizar.reduce((s, a) => s + a.r.vt - (Number(a.antes[13]) || 0), 0);
   return {
     tipo: p.tipo, lidas: p.registros.length, novas: c.novas.length, duplicadas: c.jaNaBase.length, cobertasPorNF: c.cobertasPorNF.length,
+    atualizadas: c.atualizar.length, deltaAtualizadas: deltaAtual,
     ignoradas: p.ignoradas, de: datas[0] || '', ate: datas[datas.length - 1] || '',
     valorNovo: c.novas.reduce((s, r) => s + r.vt, 0), porLinha: porLinha,
     suprimentos: c.novas.filter(r => r.categoria !== 'Equipamento').length,
@@ -284,22 +301,48 @@ function resumoVendas_(p, c) {
   };
 }
 
-function resumoEstoque_(p, dataPosicao) {
+/** Linhas da última posição de estoque (com a data), para atualização parcial. */
+function ultimaPosicaoEstoque_() {
+  const sh = sheet_(SH.EST);
+  const n = sh.getLastRow() - 1;
+  if (n < 1) return { data: '', linhas: [] };
+  const iso = d => d instanceof Date ? fmtDate_(d) : String(d).slice(0, 10);
+  const v = sh.getRange(2, 1, n, HDR.Estoque.length).getValues().filter(r => r[0] !== '' && r[0] !== null);
+  const ultima = v.map(r => iso(r[0])).sort().pop();
+  return { data: ultima, linhas: v.filter(r => iso(r[0]) === ultima) };
+}
+const chaveItemEstoque_ = (empresa, local, codigo) => [String(empresa).replace(/\.0+$/, ''), String(local).toUpperCase(), String(codigo).toUpperCase()].join('|');
+
+function resumoEstoque_(p, dataPosicao, modo) {
   const locais = {}, filiais = {}, modelos = {};
   p.registros.forEach(r => { locais[r.local] = (locais[r.local] || 0) + r.saldo; filiais[r.cidade || r.empresa] = 1; modelos[r.modelo] = 1; });
+  const ult = ultimaPosicaoEstoque_();
   const existe = lerEstoque_().historico.some(h => h.data === dataPosicao);
+  const filiaisUlt = {}; ult.linhas.forEach(r => { filiaisUlt[String(r[1])] = 1; });
+  const nFil = Object.keys(filiais).length, nFilUlt = Object.keys(filiaisUlt).length;
+  // arquivo bem menor que a última posição = provavelmente uma atualização pontual
+  const sugestao = ult.linhas.length && (nFil < nFilUlt || p.registros.length < ult.linhas.length * 0.5) ? 'PARCIAL' : 'COMPLETA';
+  const modoUsado = modo || sugestao;
+  let unidadesFinal = p.registros.reduce((s, r) => s + r.saldo, 0), alterados = 0, incluidos = 0;
+  if (modoUsado === 'PARCIAL' && ult.linhas.length) {
+    const base = {}; ult.linhas.forEach(r => { base[chaveItemEstoque_(r[1], r[3], r[5])] = Number(r[8]) || 0; });
+    p.registros.forEach(r => { const k = chaveItemEstoque_(r.empresa, r.local, r.codigo); if (k in base) { if (base[k] !== r.saldo) alterados++; } else incluidos++; base[k] = r.saldo; });
+    unidadesFinal = Object.keys(base).reduce((s, k) => s + base[k], 0);
+  }
   return { tipo: 'ESTOQUE', lidas: p.registros.length, unidades: p.registros.reduce((s, r) => s + r.saldo, 0), locais: locais,
-    filiais: Object.keys(filiais).length, modelos: Object.keys(modelos).length, ignoradas: p.ignoradas,
-    dataPosicao: dataPosicao, substitui: existe, novas: p.registros.length };
+    filiais: nFil, modelos: Object.keys(modelos).length, ignoradas: p.ignoradas,
+    dataPosicao: dataPosicao, substitui: existe, novas: p.registros.length,
+    modo: modoUsado, modoSugerido: sugestao, ultimaPosicao: ult.data, filiaisUltima: nFilUlt, itensUltima: ult.linhas.length,
+    unidadesUltima: ult.linhas.reduce((s, r) => s + (Number(r[8]) || 0), 0), unidadesFinal: unidadesFinal, alterados: alterados, incluidos: incluidos };
 }
 
 // ---------------------------------------------------------------- API
 
-/** Pré-visualiza sem gravar. opcoes.dataPosicao (yyyy-mm-dd) para estoque. */
+/** Pré-visualiza sem gravar. opcoes.dataPosicao (yyyy-mm-dd) e opcoes.modoEstoque (COMPLETA|PARCIAL) para estoque. */
 function previsualizarGrade(values, opcoes) {
   opcoes = opcoes || {};
   const p = parseGrade_(values);
-  if (p.tipo === 'ESTOQUE') return resumoEstoque_(p, opcoes.dataPosicao || fmtDate_(new Date()));
+  if (p.tipo === 'ESTOQUE') return resumoEstoque_(p, opcoes.dataPosicao || fmtDate_(new Date()), opcoes.modoEstoque);
   return resumoVendas_(p, classificar_(p));
 }
 
@@ -324,12 +367,13 @@ function gravar_(p, origem, arquivo, opcoes) {
     const id = 'IMP-' + Utilities.formatDate(new Date(), tz_(), 'yyyyMMdd-HHmmss');
     const agora = new Date();
     let res;
-    if (p.tipo === 'ESTOQUE') res = gravarEstoque_(p, id, opcoes.dataPosicao || fmtDate_(agora));
+    if (p.tipo === 'ESTOQUE') res = gravarEstoque_(p, id, opcoes.dataPosicao || fmtDate_(agora), opcoes.modoEstoque);
     else res = gravarVendas_(p, id, agora);
     res.importacaoId = id;
-    appendRows_(SH.IMP, [[id, agora, origem + ' • ' + p.tipo, arquivo, res.lidas, res.novas, res.duplicadas || 0, res.ignoradas || 0,
-      res.de || res.dataPosicao || '', res.ate || res.dataPosicao || '', res.valorNovo || res.unidades || 0, Session.getActiveUser().getEmail()]]);
-    if (p.tipo !== 'ESTOQUE' && res.novas) res.equipe = sincronizarEquipe();
+    const origemTxt = origem + ' • ' + p.tipo + (p.tipo === 'ESTOQUE' && res.modo === 'PARCIAL' ? ' (parcial)' : '') + (res.atualizadas ? ' • ' + res.atualizadas + ' atualizada(s)' : '');
+    appendRows_(SH.IMP, [[id, agora, origemTxt, arquivo, res.lidas, res.novas, res.duplicadas || 0, res.ignoradas || 0,
+      res.de || res.dataPosicao || '', res.ate || res.dataPosicao || '', p.tipo === 'ESTOQUE' ? res.unidadesFinal : (res.valorNovo || 0), Session.getActiveUser().getEmail()]]);
+    if (p.tipo !== 'ESTOQUE' && (res.novas || res.atualizadas)) res.equipe = sincronizarEquipe();
     res.produtosNovos = sincronizarProdutos_();
     sincronizarUnidades_();
     return res;
@@ -338,10 +382,27 @@ function gravar_(p, origem, arquivo, opcoes) {
 
 function gravarVendas_(p, id, agora) {
   const c = classificar_(p);
+  const res = resumoVendas_(p, c);
+  const sh = sheet_(SH.BASE);
+  // 1) funil: atualiza no lugar as linhas que mudaram no Salesforce (data, valor, fase, vendedor…)
+  if (c.atualizar.length) {
+    const n = sh.getLastRow() - 1;
+    const dados = sh.getRange(2, 1, n, HDR.Base_Vendas.length).getValues();
+    c.atualizar.forEach(a => {
+      const row = dados[a.idx], r = a.r;
+      const [y, m, d] = r.data.split('-').map(Number);
+      row[0] = r.chave; row[1] = new Date(y, m - 1, d); row[2] = y; row[3] = m; row[4] = r.vendedor;
+      if (r.gestor) row[5] = r.gestor;
+      row[6] = r.unidade || row[6]; row[7] = r.uf || row[7]; row[11] = r.qtd; row[12] = r.vu; row[13] = r.vt;
+      row[19] = r.linha; row[23] = r.fase;
+    });
+    sh.getRange(2, 1, n, HDR.Base_Vendas.length).setValues(dados);
+  }
+  // 2) NFs substituem linhas do funil da mesma oportunidade + modelo
   let substituidas = 0;
-  // NFs substituem linhas do funil da mesma oportunidade + modelo
   if (p.tipo === 'NF' && Object.keys(c.oppNFArquivo).length) substituidas = removerLinhasBase_(r =>
     String(r[20]) === 'Funil' && String(r[19]) !== 'Industrial' && c.oppNFArquivo[chaveOppModelo_(r[16], r[22] || modelo_(r[8]))]);
+  // 3) vendas novas
   const vendCad = {}; readTable_(SH.VEN).forEach(v => { vendCad[norm_(v.Nome)] = v; });
   const linhas = c.novas.map(r => {
     const cad = vendCad[norm_(r.vendedor)] || {};
@@ -349,23 +410,35 @@ function gravarVendas_(p, id, agora) {
     return [r.chave, new Date(a, m - 1, d), a, m, r.vendedor, r.gestor || cad.Gestor || '', r.unidade || cad.Unidade || '', r.uf,
       r.produto, r.codigo, r.nf, r.qtd, r.vu, r.vt, r.cliente, r.cnpj, r.opp, id, agora, r.linha, r.fonte, r.categoria, r.modelo, r.fase];
   });
-  if (linhas.length) {
-    appendRows_(SH.BASE, linhas);
-    const sh = sheet_(SH.BASE);
+  if (linhas.length) appendRows_(SH.BASE, linhas);
+  if (linhas.length || c.atualizar.length) {
     sh.getRange(2, 2, sh.getLastRow() - 1, 1).setNumberFormat('dd/MM/yyyy');
     sh.getRange(2, 13, sh.getLastRow() - 1, 2).setNumberFormat('R$ #,##0.00');
   }
-  const res = resumoVendas_(p, c);
   res.substituidas = substituidas;
   return res;
 }
 
-function gravarEstoque_(p, id, dataPosicao) {
+/**
+ * COMPLETA: o arquivo é o estoque inteiro na data (substitui a posição daquela data).
+ * PARCIAL : o arquivo traz só alguns itens/filiais; parte da última posição e troca apenas os itens do arquivo
+ *           (mesma filial + local + código). Saldo 0 no arquivo zera o item. Grava como posição da data escolhida.
+ */
+function gravarEstoque_(p, id, dataPosicao, modo) {
   const sh = sheet_(SH.EST);
+  const res = resumoEstoque_(p, dataPosicao, modo);
+  const [a, m, d] = dataPosicao.split('-').map(Number);
+  const dt = new Date(a, m - 1, d);
+  let linhas = p.registros.map(r => [dt, r.empresa, r.cidade, r.local, r.localizacao, r.codigo, r.descricao, r.modelo, r.saldo, id]);
+  if (res.modo === 'PARCIAL') {
+    const ult = ultimaPosicaoEstoque_();
+    const doArquivo = {}; p.registros.forEach(r => { doArquivo[chaveItemEstoque_(r.empresa, r.local, r.codigo)] = 1; });
+    const mantidas = ult.linhas.filter(r => !doArquivo[chaveItemEstoque_(r[1], r[3], r[5])]).map(r => [dt].concat(r.slice(1, 9)).concat([r[9] || id]));
+    linhas = mantidas.concat(linhas);
+  }
   const n = sh.getLastRow() - 1;
-  const res = resumoEstoque_(p, dataPosicao);
   if (n > 0) {
-    const iso = d => d instanceof Date ? fmtDate_(d) : String(d).slice(0, 10);
+    const iso = x => x instanceof Date ? fmtDate_(x) : String(x).slice(0, 10);
     const dados = sh.getRange(2, 1, n, HDR.Estoque.length).getValues();
     const manter = dados.filter(r => iso(r[0]) !== dataPosicao);
     if (manter.length !== dados.length) {
@@ -373,9 +446,7 @@ function gravarEstoque_(p, id, dataPosicao) {
       if (manter.length) sh.getRange(2, 1, manter.length, HDR.Estoque.length).setValues(manter);
     }
   }
-  const [a, m, d] = dataPosicao.split('-').map(Number);
-  const dt = new Date(a, m - 1, d);
-  appendRows_(SH.EST, p.registros.map(r => [dt, r.empresa, r.cidade, r.local, r.localizacao, r.codigo, r.descricao, r.modelo, r.saldo, id]));
+  appendRows_(SH.EST, linhas);
   sh.getRange(2, 1, sh.getLastRow() - 1, 1).setNumberFormat('dd/MM/yyyy');
   return res;
 }
