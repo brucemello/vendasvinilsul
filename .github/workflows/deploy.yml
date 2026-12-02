@@ -50,13 +50,10 @@ jobs:
           printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
           chmod 600 ~/.clasprc.json
           jq empty ~/.clasprc.json || { echo "::error::CLASPRC_JSON não é um JSON válido"; exit 1; }
-          # clasp 3 usa "tokens"; o formato antigo (clasp 2) usa "token"
-          if jq -e '.tokens' ~/.clasprc.json > /dev/null; then echo "CLASP_MAJOR=3" >> "$GITHUB_ENV"; else echo "CLASP_MAJOR=2" >> "$GITHUB_ENV"; fi
-
       - name: Instalar clasp
         run: |
-          if [ "$CLASP_MAJOR" = "3" ]; then PKG=@google/clasp@3; else PKG=@google/clasp@2.4.2; fi
-          for i in 1 2 3; do npm i -g "$PKG" && break; echo "npm falhou (tentativa $i), tentando de novo…"; npm cache clean --force; sleep 15; done
+          # clasp 3 lê tanto o formato novo ("tokens") quanto o antigo ("token") do .clasprc.json
+          for i in 1 2 3; do npm i -g @google/clasp@3 && break; echo "npm falhou (tentativa $i), tentando de novo…"; npm cache clean --force; sleep 15; done
           clasp --version
 
       - name: Push do código
@@ -83,11 +80,7 @@ jobs:
         run: |
           DESC="$(git log -1 --pretty=%h) $(git log -1 --pretty=%s | cut -c1-80)"
           set +e
-          if [ "$CLASP_MAJOR" = "3" ]; then
-            clasp update-deployment "$DEPLOYMENT_ID" -d "$DESC" 2>&1 | tee deploy.log
-          else
-            clasp deploy -i "$DEPLOYMENT_ID" -d "$DESC" 2>&1 | tee deploy.log
-          fi
+          clasp update-deployment "$DEPLOYMENT_ID" -d "$DESC" 2>&1 | tee deploy.log
           status=${PIPESTATUS[0]}
           set -e
           if grep -qi "has been disabled by your domain administrator" deploy.log; then
