@@ -55,7 +55,8 @@ jobs:
 
       - name: Instalar clasp
         run: |
-          if [ "$CLASP_MAJOR" = "3" ]; then npm i -g @google/clasp@3; else npm i -g @google/clasp@2.4.2; fi
+          if [ "$CLASP_MAJOR" = "3" ]; then PKG=@google/clasp@3; else PKG=@google/clasp@2.4.2; fi
+          for i in 1 2 3; do npm i -g "$PKG" && break; echo "npm falhou (tentativa $i), tentando de novo…"; npm cache clean --force; sleep 15; done
           clasp --version
 
       - name: Push do código
