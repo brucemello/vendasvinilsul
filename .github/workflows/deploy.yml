@@ -25,7 +25,9 @@ jobs:
             access_var: WEBAPP_ACCESS
           - alvo: Taís
             script_secret: SCRIPT_ID_TAIS
-            deployment_secret: DEPLOYMENT_ID_TAIS
+            # Só push: a Taís usa a URL /dev (Testar implantações), que sempre roda o código mais recente.
+            # O script dela é de outro domínio, então a conta do clasp não consegue atualizar a implantação.
+            deployment_secret: SEM_IMPLANTACAO
             access_var: WEBAPP_ACCESS_TAIS
     env:
       SCRIPT_ID: ${{ secrets[matrix.script_secret] }}

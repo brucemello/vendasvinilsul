@@ -6,7 +6,7 @@ O mesmo código é publicado em duas planilhas, cada uma com seus próprios dado
 | Alvo | Secrets |
 |---|---|
 | Planilha do Bruce | `SCRIPT_ID`, `DEPLOYMENT_ID` |
-| Planilha da Taís | `SCRIPT_ID_TAIS`, `DEPLOYMENT_ID_TAIS` |
+| Planilha da Taís | `SCRIPT_ID_TAIS` (só envia o código; ela usa a URL `/dev` em Implantar › Testar implantações) |
 
 `CLASPRC_JSON` é a credencial do clasp (conteúdo de `~/.clasprc.json`). A conta dessa credencial precisa ser editora dos dois projetos de Apps Script.
 
