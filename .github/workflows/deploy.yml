@@ -22,13 +22,17 @@ jobs:
           - alvo: Bruce
             script_secret: SCRIPT_ID
             deployment_secret: DEPLOYMENT_ID
+            access_var: WEBAPP_ACCESS
           - alvo: Taís
             script_secret: SCRIPT_ID_TAIS
             deployment_secret: DEPLOYMENT_ID_TAIS
+            access_var: WEBAPP_ACCESS_TAIS
     env:
       SCRIPT_ID: ${{ secrets[matrix.script_secret] }}
       DEPLOYMENT_ID: ${{ secrets[matrix.deployment_secret] }}
       CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+      # Quem pode abrir o Web App: DOMAIN (padrão), MYSELF, ANYONE. Variável do repositório por alvo.
+      WEBAPP_ACCESS: ${{ vars[matrix.access_var] || 'DOMAIN' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -57,17 +61,41 @@ jobs:
       - name: Push do código
         run: |
           printf '{"scriptId":"%s","rootDir":"src"}' "$SCRIPT_ID" > .clasp.json
-          clasp push -f
+          tmp=$(mktemp) && jq --arg a "$WEBAPP_ACCESS" '.webapp.access = $a' src/appsscript.json > "$tmp" && mv "$tmp" src/appsscript.json
+          echo "Web App: executa como quem acessa, acesso = $WEBAPP_ACCESS"
+          set +e
+          clasp push -f 2>&1 | tee push.log
+          status=${PIPESTATUS[0]}
+          set -e
+          # o clasp 2 sai com código 0 mesmo quando o push falha
+          if [ "$status" -ne 0 ] || grep -qiE "push failed|caller does not have permission|GaxiosError" push.log; then
+            if grep -qi "does not have permission" push.log; then
+              echo "::error::A conta do CLASPRC_JSON não tem permissão de edição no Apps Script de ${{ matrix.alvo }} (${{ matrix.script_secret }}). Compartilhe a planilha com essa conta como Editora ou confira o Script ID."
+            else
+              echo "::error::Falha no clasp push para ${{ matrix.alvo }}."
+            fi
+            exit 1
+          fi
 
       - name: Atualizar implantação do Web App
         if: env.DEPLOYMENT_ID != ''
         run: |
           DESC="$(git log -1 --pretty=%h) $(git log -1 --pretty=%s | cut -c1-80)"
+          set +e
           if [ "$CLASP_MAJOR" = "3" ]; then
-            clasp update-deployment "$DEPLOYMENT_ID" -d "$DESC"
+            clasp update-deployment "$DEPLOYMENT_ID" -d "$DESC" 2>&1 | tee deploy.log
           else
-            clasp deploy -i "$DEPLOYMENT_ID" -d "$DESC"
+            clasp deploy -i "$DEPLOYMENT_ID" -d "$DESC" 2>&1 | tee deploy.log
           fi
+          status=${PIPESTATUS[0]}
+          set -e
+          if grep -qi "has been disabled by your domain administrator" deploy.log; then
+            echo "::error::O Google Workspace desta conta não permite o acesso '$WEBAPP_ACCESS' no Web App. Defina a variável ${{ matrix.access_var }} como DOMAIN ou MYSELF (Settings › Secrets and variables › Actions › Variables)."; exit 1
+          fi
+          if grep -qi "does not have permission" deploy.log; then
+            echo "::error::Sem permissão para atualizar a implantação ${{ matrix.deployment_secret }}. Só a conta que criou a implantação pode atualizá-la: crie a implantação com a mesma conta do CLASPRC_JSON ou apague esse secret para só enviar o código."; exit 1
+          fi
+          [ "$status" -eq 0 ] && ! grep -qiE "^error|GaxiosError" deploy.log
 
       - name: Resumo
         if: always()
