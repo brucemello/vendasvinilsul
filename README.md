@@ -1,6 +1,6 @@
 # Painel de Gestão de Vendas — Epson | Vinisul
 
-Apps Script do painel de vendas (dashboard, metas, projeção, Gemini e disparos automáticos).
+Apps Script do painel de vendas (dashboard, linhas transacional e industrial, estoque e compras, metas, projeção, Gemini e disparos automáticos).
 O mesmo código é publicado em duas planilhas, cada uma com seus próprios dados e acessos:
 
 | Alvo | Secrets |

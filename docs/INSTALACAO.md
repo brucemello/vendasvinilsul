@@ -33,6 +33,20 @@ Assim o painel roda com a conta de quem abre e só mostra dados para quem tem ac
 
 Copie a URL gerada e cole em **Configurações › Link do painel** no próprio painel. Assim os e-mails passam a ter o botão "Abrir o painel".
 
+## Fontes de dados (versão 2)
+
+O painel reconhece sozinho três tipos de arquivo pelo cabeçalho:
+
+| Arquivo | O que vira |
+|---|---|
+| Relatório Salesforce **Vendeu/Ganhou** (NFs) | Vendas transacionais faturadas (fonte principal da linha transacional) |
+| Relatório Salesforce **Funil de Vendas de Máquinas** | "Máquina Representação" vira linha **Industrial**; "Máquina Revenda" vira Transacional só quando a oportunidade + modelo ainda não veio pelas NFs (e é trocada pelas NFs quando elas chegarem) |
+| **Planilha de saldos** de estoque | Uma posição de estoque por data (Empresa, Unidade, Local, Código, Descrição, Saldo). Reimportar a mesma data substitui |
+
+Vendas e estoque são ligados pelo **modelo** (F6470, S60600L, G6070…), extraído da descrição, porque os códigos variam entre os sistemas. Os cadastros de **Produtos** (linha, custo, prazo de reposição, estoque mínimo) e **Unidades × estoque** (código da filial → unidade de venda) são preenchidos automaticamente e podem ser ajustados em *Cadastros*.
+
+**Estoque & compras:** giro médio dos últimos N meses fechados, cobertura, status (ruptura, risco, OK, excesso, sem giro, esporádico, sob encomenda), demanda do horizonte ajustada à meta, sugestão de compra e transferências entre filiais. Industrial (representação) não entra na sugestão de compra.
+
 ## Primeiro uso
 
 1. **Importar:** em *Importar dados*, arraste o CSV/Excel exportado do Salesforce, ou cole o link da Google Sheet do relatório. O painel mostra uma pré-visualização (vendas novas, vendas já existentes e período) antes de gravar.

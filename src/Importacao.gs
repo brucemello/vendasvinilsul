@@ -1,26 +1,18 @@
 /**
- * Importação de relatórios de vendas (formato Salesforce "Vendeu/Ganhou" e planilhas limpas).
- * - Aceita grade (array de arrays) vinda de CSV/XLSX lido no navegador ou de uma Google Sheet.
- * - Remove subtotais, totais e rodapés; propaga o vendedor agrupado; converte R$ e datas.
- * - Deduplica por NF + código + vendedor + data + valor: importar o mesmo arquivo de novo não duplica.
+ * Importação de três formatos, detectados automaticamente pelo cabeçalho:
+ *  - NF       : relatório Salesforce "Vendeu/Ganhou" (Data emissão NF, Valor Total…)  → vendas transacionais faturadas
+ *  - FUNIL    : relatório Salesforce "Funil de Vendas de Máquinas" (Tipo de registro, Fase, Preço de venda…)
+ *               "Máquina Representação" → linha Industrial; "Máquina Revenda" → linha Transacional
+ *  - ESTOQUE  : planilha de saldos (Empresa, Unidade, Local, Código, Descrição, Saldo) → posição de estoque
+ *
+ * Regras de duplicidade:
+ *  - Reimportar o mesmo arquivo não duplica (chave por linha).
+ *  - Revenda do funil é ignorada quando a mesma oportunidade + modelo já veio do relatório de NFs.
+ *  - Ao importar NFs, linhas do funil da mesma oportunidade + modelo são substituídas pelas NFs (fonte mais precisa).
+ *  - Estoque: cada importação é uma posição (data); reimportar a mesma data substitui.
  */
 
-const COLMAP_ = [
-  ['vendedor', [/propriet.*oportunidade/, /^vendedor/, /propriet/]],
-  ['unidade', [/unidade de venda/, /^unidade/]],
-  ['uf', [/^estado/, /^uf$/]],
-  ['produto', [/^produto: nome/, /^produto$/, /nome do produto/, /^produto/]],
-  ['data', [/data emiss/, /^data nf/, /^data$/]],
-  ['nf', [/numero da nf/, /^nf$/, /nota fiscal/, /^n.? ?nf/]],
-  ['qtd', [/^quantidade/, /^qtd/]],
-  ['codigo', [/codigo do produto/, /^codigo/, /^sku/]],
-  ['vu', [/valor unit/]],
-  ['vt', [/valor total/, /^valor$/]],
-  ['cliente', [/razao social/, /^cliente/, /conta pessoal/]],
-  ['cnpj', [/cnpj/]],
-  ['gestor', [/superior imediato/, /^gestor/, /^superior/]],
-  ['opp', [/nome da oportunidade/, /^oportunidade/]]
-];
+// ---------------------------------------------------------------- utilidades
 
 function parseNum_(v) {
   if (typeof v === 'number') return v;
@@ -43,10 +35,22 @@ function parseDataISO_(v) {
   return null;
 }
 
-function mapearColunas_(headerRow) {
+/** Modelo normalizado a partir da descrição (F6470H, S60600L, G6070, V7000…), para casar vendas e estoque. */
+function modelo_(desc) {
+  const s = String(desc || '').toUpperCase().replace(/\(\*\)/g, ' ');
+  const m = s.match(/(?:^|[\s\-\/])([A-Z]{1,2}\d{3,5}[A-Z]{0,2})(?=$|[\s\-\/,)(])/);
+  if (m) return m[1];
+  return s.replace(/^IMPRESSORA\s+/, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+}
+
+function categoria_(desc) {
+  return /^\s*(impressora|plotter|m[aá]quina|equipamento|cortadora)/i.test(String(desc || '')) ? 'Equipamento' : 'Suprimento/Peça';
+}
+
+function mapearColunas_(headerRow, colmap) {
   const h = headerRow.map(norm_);
   const map = {}, usadas = {};
-  COLMAP_.forEach(([campo, regs]) => {
+  colmap.forEach(([campo, regs]) => {
     for (const re of regs) {
       const i = h.findIndex((t, idx) => !usadas[idx] && re.test(t));
       if (i >= 0) { map[campo] = i; usadas[i] = 1; break; }
@@ -55,149 +59,361 @@ function mapearColunas_(headerRow) {
   return map;
 }
 
-/** Converte a grade bruta em registros limpos. */
-function parseSalesforceGrid_(values) {
-  let hIdx = -1;
+function acharCabecalho_(values, teste) {
+  for (let i = 0; i < Math.min(values.length, 40); i++) {
+    if (teste(values[i].map(norm_))) return i;
+  }
+  return -1;
+}
+
+const ehRodape_ = nv => /^(subtotal|total|soma|contagem|med\.?)$/.test(nv) || /^informac|^copyright|^confidencial/.test(nv);
+
+// ---------------------------------------------------------------- detecção
+
+function detectarTipo_(values) {
   for (let i = 0; i < Math.min(values.length, 40); i++) {
     const t = values[i].map(norm_);
-    if (t.some(c => /data emiss|^data$|^data nf/.test(c)) && t.some(c => /valor total|^valor$/.test(c))) { hIdx = i; break; }
+    if (t.some(c => /^saldo/.test(c)) && t.some(c => /^codigo|^cod\.?$/.test(c))) return 'ESTOQUE';
+    if (t.some(c => /tipo de registro/.test(c)) || (t.some(c => /^fase/.test(c)) && t.some(c => /preco de venda/.test(c)))) return 'FUNIL';
+    if (t.some(c => /data emiss/.test(c)) && t.some(c => /valor total/.test(c))) return 'NF';
   }
-  if (hIdx < 0) throw new Error('Não encontrei o cabeçalho (precisa ter as colunas "Data emissão NF" e "Valor Total").');
-  const map = mapearColunas_(values[hIdx]);
-  ['vendedor', 'data', 'vt'].forEach(c => {
-    if (map[c] === undefined) throw new Error('Coluna obrigatória não encontrada: ' + c);
-  });
+  throw new Error('Formato não reconhecido. Esperado: relatório de NFs (Vendeu/Ganhou), Funil de Vendas de Máquinas ou planilha de saldos de estoque.');
+}
 
+// ---------------------------------------------------------------- parsers
+
+const COLMAP_NF_ = [
+  ['vendedor', [/propriet.*oportunidade/, /^vendedor/, /propriet/]],
+  ['unidade', [/unidade de venda/, /^unidade/]],
+  ['uf', [/^estado/, /^uf$/]],
+  ['produto', [/^produto: nome/, /^produto$/, /nome do produto/, /^produto/]],
+  ['data', [/data emiss/, /^data nf/, /^data$/]],
+  ['nf', [/numero da nf/, /^nf$/, /nota fiscal/, /^n.? ?nf/]],
+  ['qtd', [/^quantidade/, /^qtd/]],
+  ['codigo', [/codigo do produto/, /^codigo/, /^sku/]],
+  ['vu', [/valor unit/]],
+  ['vt', [/valor total/, /^valor$/]],
+  ['cliente', [/razao social/, /^cliente/, /conta pessoal/]],
+  ['cnpj', [/cnpj/]],
+  ['gestor', [/superior imediato/, /^gestor/, /^superior/]],
+  ['opp', [/nome da oportunidade/, /^oportunidade/]]
+];
+
+function parseNF_(values) {
+  const hIdx = acharCabecalho_(values, t => t.some(c => /data emiss/.test(c)) && t.some(c => /valor total/.test(c)));
+  if (hIdx < 0) throw new Error('Não encontrei o cabeçalho do relatório de NFs.');
+  const map = mapearColunas_(values[hIdx], COLMAP_NF_);
+  ['vendedor', 'data', 'vt'].forEach(c => { if (map[c] === undefined) throw new Error('Coluna obrigatória não encontrada: ' + c); });
   const get = (row, c) => map[c] === undefined ? '' : row[map[c]];
-  const regs = [];
-  let atual = '', ignoradas = 0;
+  const regs = []; let atual = '', ignoradas = 0;
   for (let i = hIdx + 1; i < values.length; i++) {
     const row = values[i];
     if (!row || !row.some(c => String(c === null || c === undefined ? '' : c).trim())) continue;
     const v0 = String(get(row, 'vendedor') || '').trim();
-    const nv = norm_(v0);
-    if (/^(subtotal|total|soma|contagem)$/.test(nv) || /^informac|^copyright|^confidencial/.test(nv)) continue;
+    if (ehRodape_(norm_(v0))) continue;
     if (v0) atual = v0;
     const data = parseDataISO_(get(row, 'data'));
     const vt = parseNum_(get(row, 'vt'));
     const nf = String(get(row, 'nf') || '').trim().replace(/\.0+$/, '');
-    if (!data || isNaN(vt) || (map.nf !== undefined && !nf)) {
-      // linhas de grupo/contagem não são "ignoradas" de verdade: só conta se parece uma venda
-      if (get(row, 'produto') || get(row, 'cliente')) ignoradas++;
-      continue;
-    }
-    const qtd = parseNum_(get(row, 'qtd'));
-    const vu = parseNum_(get(row, 'vu'));
+    if (!data || isNaN(vt) || (map.nf !== undefined && !nf)) { if (get(row, 'produto') || get(row, 'cliente')) ignoradas++; continue; }
+    const qtd = parseNum_(get(row, 'qtd')), vu = parseNum_(get(row, 'vu'));
+    const produto = String(get(row, 'produto') || '').trim();
     regs.push({
-      data: data, vendedor: atual, gestor: String(get(row, 'gestor') || '').trim(),
+      fonte: 'NF', linha: 'Transacional', data: data, vendedor: atual, gestor: String(get(row, 'gestor') || '').trim(),
       unidade: String(get(row, 'unidade') || '').trim(), uf: String(get(row, 'uf') || '').trim().toUpperCase(),
-      produto: String(get(row, 'produto') || '').trim(), codigo: String(get(row, 'codigo') || '').trim(),
-      nf: nf, qtd: isNaN(qtd) ? 1 : qtd, vu: isNaN(vu) ? vt : vu, vt: vt,
+      produto: produto, codigo: String(get(row, 'codigo') || '').trim(), nf: nf,
+      qtd: isNaN(qtd) ? 1 : qtd, vu: isNaN(vu) ? vt : vu, vt: vt,
       cliente: String(get(row, 'cliente') || '').replace(/\s+/g, ' ').trim(),
-      cnpj: String(get(row, 'cnpj') || '').trim(), opp: String(get(row, 'opp') || '').trim()
+      cnpj: String(get(row, 'cnpj') || '').trim(), opp: String(get(row, 'opp') || '').trim(),
+      categoria: categoria_(produto), modelo: modelo_(produto), fase: 'Faturado'
     });
   }
-  return { registros: regs, ignoradas: ignoradas, colunas: Object.keys(map) };
+  return { tipo: 'NF', registros: regs, ignoradas: ignoradas };
 }
+
+const COLMAP_FUNIL_ = [
+  ['tipo', [/tipo de registro/]],
+  ['fase', [/^fase/]],
+  ['opp', [/nome da oportunidade/]],
+  ['unidade', [/unidade de venda/, /^unidade/]],
+  ['produto', [/^nome$/, /^produto/, /nome do produto/]],
+  ['marca', [/marca/]],
+  ['vendedor', [/propriet/, /^vendedor/]],
+  ['valor', [/preco de venda/, /^valor/]],
+  ['criado', [/data de criacao/]],
+  ['fechamento', [/data de fechamento/]],
+  ['regiao', [/^regiao/]],
+  ['operacao', [/tipo operacao/]],
+  ['faturamento', [/data de faturamento/]],
+  ['qtd', [/^quantidade/]]
+];
+
+function parseFunil_(values) {
+  const hIdx = acharCabecalho_(values, t => t.some(c => /tipo de registro|^fase/.test(c)) && t.some(c => /preco de venda|^valor/.test(c)));
+  if (hIdx < 0) throw new Error('Não encontrei o cabeçalho do funil.');
+  const map = mapearColunas_(values[hIdx], COLMAP_FUNIL_);
+  ['opp', 'produto', 'valor'].forEach(c => { if (map[c] === undefined) throw new Error('Coluna obrigatória não encontrada no funil: ' + c); });
+  const get = (row, c) => map[c] === undefined ? '' : row[map[c]];
+  // gestor vem do cadastro (o funil não traz o superior)
+  const cad = {}; readTable_(SH.VEN).forEach(v => { cad[norm_(v.Nome)] = v; });
+  const hoje = fmtDate_(new Date());
+  const regs = []; let tipo = '', fase = '', ignoradas = 0;
+  for (let i = hIdx + 1; i < values.length; i++) {
+    const row = values[i];
+    if (!row || !row.some(c => String(c === null || c === undefined ? '' : c).trim())) continue;
+    // linhas de subtotal do Salesforce: rótulo nas primeiras colunas e a contagem caindo na coluna da oportunidade
+    if (row.slice(0, Math.min(map.opp, 4)).some(c => typeof c === 'string' && /^(soma|contagem|med\.?)$/.test(norm_(c)))) continue;
+    const t = String(get(row, 'tipo') || '').trim(), f = String(get(row, 'fase') || '').trim();
+    if (t && !ehRodape_(norm_(t))) tipo = t;
+    if (f && !ehRodape_(norm_(f))) fase = f;
+    const opp = String(get(row, 'opp') || '').trim();
+    const valor = parseNum_(get(row, 'valor'));
+    const produto = String(get(row, 'produto') || '').trim();
+    if (!opp || !produto || isNaN(valor)) { if (opp || produto) ignoradas++; continue; }
+    const fat = parseDataISO_(get(row, 'faturamento'));
+    const fech = parseDataISO_(get(row, 'fechamento'));
+    const criado = parseDataISO_(get(row, 'criado'));
+    const data = fat || (fech && fech <= hoje ? fech : (criado || fech));
+    if (!data) { ignoradas++; continue; }
+    const vend = String(get(row, 'vendedor') || '').trim();
+    const c = cad[norm_(vend)] || {};
+    const qtd = parseNum_(get(row, 'qtd'));
+    regs.push({
+      fonte: 'Funil', linha: /represent/i.test(tipo) ? 'Industrial' : 'Transacional', data: data, vendedor: vend,
+      gestor: c.Gestor || '', unidade: String(get(row, 'unidade') || '').trim(),
+      uf: (String(get(row, 'regiao') || '').match(/([A-Z]{2})\s*$/) || [])[1] || '',
+      produto: produto, codigo: '', nf: '', qtd: isNaN(qtd) ? 1 : qtd, vu: valor, vt: valor * (isNaN(qtd) ? 1 : qtd),
+      cliente: opp.split(' : ')[0].trim(), cnpj: '', opp: opp,
+      categoria: categoria_(produto), modelo: modelo_(produto), fase: fase || 'Ganho'
+    });
+  }
+  return { tipo: 'FUNIL', registros: regs, ignoradas: ignoradas };
+}
+
+const COLMAP_EST_ = [
+  ['empresa', [/^empresa/, /^filial/, /^cod.*filial/]],
+  ['cidade', [/^unidade/, /^cidade/]],
+  ['local', [/^local$/, /^deposito/, /^armazem/]],
+  ['localizacao', [/^localizacao/, /^endereco/]],
+  ['codigo', [/^codigo/, /^cod\.?$/, /^sku/]],
+  ['descricao', [/^descricao/, /^produto/]],
+  ['saldo', [/^saldo/, /^quantidade/, /^qtd/]]
+];
+
+function parseEstoque_(values) {
+  const hIdx = acharCabecalho_(values, t => t.some(c => /^saldo/.test(c)) && t.some(c => /^codigo|^cod\.?$/.test(c)));
+  const map = mapearColunas_(values[hIdx], COLMAP_EST_);
+  ['codigo', 'saldo'].forEach(c => { if (map[c] === undefined) throw new Error('Coluna obrigatória não encontrada no estoque: ' + c); });
+  const get = (row, c) => map[c] === undefined ? '' : row[map[c]];
+  const regs = []; let ignoradas = 0;
+  for (let i = hIdx + 1; i < values.length; i++) {
+    const row = values[i];
+    const cod = String(get(row, 'codigo') || '').trim();
+    const saldo = parseNum_(get(row, 'saldo'));
+    if (!cod || ehRodape_(norm_(cod))) continue;
+    if (isNaN(saldo)) { ignoradas++; continue; }
+    const desc = String(get(row, 'descricao') || '').trim();
+    regs.push({ empresa: String(get(row, 'empresa') || '').trim().replace(/\.0+$/, ''), cidade: String(get(row, 'cidade') || '').trim(),
+      local: String(get(row, 'local') || 'ESTOQUE').trim().toUpperCase(), localizacao: String(get(row, 'localizacao') || '').trim(),
+      codigo: cod, descricao: desc, modelo: modelo_(desc || cod), saldo: saldo });
+  }
+  return { tipo: 'ESTOQUE', registros: regs, ignoradas: ignoradas };
+}
+
+function parseGrade_(values) {
+  const tipo = detectarTipo_(values);
+  if (tipo === 'ESTOQUE') return parseEstoque_(values);
+  if (tipo === 'FUNIL') return parseFunil_(values);
+  return parseNF_(values);
+}
+
+/** Compatibilidade com a versão 1. */
+function parseSalesforceGrid_(values) { return parseNF_(values); }
+
+// ---------------------------------------------------------------- chaves e dedupe
 
 function chaveVenda_(r) {
+  if (r.fonte === 'Funil') return ['FUNIL', norm_(r.opp), norm_(r.produto), r.data, Number(r.vt).toFixed(2)].join('|');
   return [r.nf, r.codigo, norm_(r.vendedor), r.data, Number(r.vt).toFixed(2)].join('|');
 }
+const chaveOppModelo_ = (opp, modelo) => norm_(opp) + '|' + String(modelo || '').toUpperCase();
 
-/** Pré-visualiza sem gravar. */
-function previsualizarGrade(values) {
-  const p = parseSalesforceGrid_(values);
-  const existentes = chavesExistentes_();
-  const novas = p.registros.filter(r => !existentes[chaveVenda_(r)]);
-  return resumoRegistros_(p, novas);
+/** Lê chaves e oportunidades já gravadas na base. */
+function estadoBase_() {
+  const sh = sheet_(SH.BASE);
+  const n = sh.getLastRow() - 1;
+  const chaves = {}, oppNF = {};
+  if (n > 0) {
+    sh.getRange(2, 1, n, HDR.Base_Vendas.length).getValues().forEach(r => {
+      chaves[r[0]] = 1;
+      if (String(r[20] || 'NF') === 'NF' && r[16]) oppNF[chaveOppModelo_(r[16], r[22] || modelo_(r[8]))] = 1;
+    });
+  }
+  return { chaves: chaves, oppNF: oppNF };
+}
+
+/** Separa o que entra, o que já existe e o que é duplicado entre NF e funil. */
+function classificar_(p) {
+  const est = estadoBase_();
+  const vistos = {}, novas = [], jaNaBase = [], cobertasPorNF = [];
+  const oppNFArquivo = {};
+  if (p.tipo === 'NF') p.registros.forEach(r => { if (r.opp) oppNFArquivo[chaveOppModelo_(r.opp, r.modelo)] = 1; });
+  p.registros.forEach(r => {
+    let k = chaveVenda_(r);
+    // mesma oportunidade com dois itens iguais no funil: numera para não perder
+    if (p.tipo === 'FUNIL') { let n = 1; while (vistos[k + '#' + n]) n++; k = k + '#' + n; }
+    else if (vistos[k]) return;
+    vistos[k] = 1; r.chave = k;
+    if (est.chaves[k]) { jaNaBase.push(r); return; }
+    if (r.fonte === 'Funil' && r.linha === 'Transacional' && est.oppNF[chaveOppModelo_(r.opp, r.modelo)]) { cobertasPorNF.push(r); return; }
+    novas.push(r);
+  });
+  return { novas: novas, jaNaBase: jaNaBase, cobertasPorNF: cobertasPorNF, oppNFArquivo: oppNFArquivo };
+}
+
+function resumoVendas_(p, c) {
+  const datas = c.novas.map(r => r.data).sort();
+  const porLinha = {};
+  c.novas.forEach(r => { const k = r.linha; porLinha[k] = porLinha[k] || { qtd: 0, valor: 0, linhas: 0 }; porLinha[k].linhas++; porLinha[k].qtd += r.qtd; porLinha[k].valor += r.vt; });
+  return {
+    tipo: p.tipo, lidas: p.registros.length, novas: c.novas.length, duplicadas: c.jaNaBase.length, cobertasPorNF: c.cobertasPorNF.length,
+    ignoradas: p.ignoradas, de: datas[0] || '', ate: datas[datas.length - 1] || '',
+    valorNovo: c.novas.reduce((s, r) => s + r.vt, 0), porLinha: porLinha,
+    suprimentos: c.novas.filter(r => r.categoria !== 'Equipamento').length,
+    vendedores: Object.keys(c.novas.reduce((o, r) => { o[r.vendedor] = 1; return o; }, {})).length
+  };
+}
+
+function resumoEstoque_(p, dataPosicao) {
+  const locais = {}, filiais = {}, modelos = {};
+  p.registros.forEach(r => { locais[r.local] = (locais[r.local] || 0) + r.saldo; filiais[r.cidade || r.empresa] = 1; modelos[r.modelo] = 1; });
+  const existe = lerEstoque_().historico.some(h => h.data === dataPosicao);
+  return { tipo: 'ESTOQUE', lidas: p.registros.length, unidades: p.registros.reduce((s, r) => s + r.saldo, 0), locais: locais,
+    filiais: Object.keys(filiais).length, modelos: Object.keys(modelos).length, ignoradas: p.ignoradas,
+    dataPosicao: dataPosicao, substitui: existe, novas: p.registros.length };
+}
+
+// ---------------------------------------------------------------- API
+
+/** Pré-visualiza sem gravar. opcoes.dataPosicao (yyyy-mm-dd) para estoque. */
+function previsualizarGrade(values, opcoes) {
+  opcoes = opcoes || {};
+  const p = parseGrade_(values);
+  if (p.tipo === 'ESTOQUE') return resumoEstoque_(p, opcoes.dataPosicao || fmtDate_(new Date()));
+  return resumoVendas_(p, classificar_(p));
 }
 
 /** Importa a grade vinda do navegador (CSV/XLSX). */
-function importarGrade(values, origem, arquivo) {
-  const p = parseSalesforceGrid_(values);
-  return gravarImportacao_(p, origem || 'Arquivo', arquivo || '');
+function importarGrade(values, origem, arquivo, opcoes) {
+  return gravar_(parseGrade_(values), origem || 'Arquivo', arquivo || '', opcoes || {});
 }
 
 /** Importa direto de uma Google Sheet pelo link (usa a aba do gid do link, senão a primeira). */
-function importarDeUrl(url) {
+function importarDeUrl(url, opcoes) {
   const planilha = SpreadsheetApp.openByUrl(url);
   const gid = (String(url).match(/[#&?]gid=(\d+)/) || [])[1];
   let aba = planilha.getSheets()[0];
   if (gid) aba = planilha.getSheets().find(s => String(s.getSheetId()) === gid) || aba;
   const values = aba.getDataRange().getValues().map(r => r.map(c => c instanceof Date ? parseDataISO_(c) : c));
-  const p = parseSalesforceGrid_(values);
-  return gravarImportacao_(p, 'Google Sheets', planilha.getName() + ' › ' + aba.getName());
+  return gravar_(parseGrade_(values), 'Google Sheets', planilha.getName() + ' › ' + aba.getName(), opcoes || {});
 }
 
-function chavesExistentes_() {
-  const sh = sheet_(SH.BASE);
-  const n = sh.getLastRow() - 1;
-  const o = {};
-  if (n > 0) sh.getRange(2, 1, n, 1).getValues().forEach(r => { o[r[0]] = 1; });
-  return o;
-}
-
-function resumoRegistros_(p, novas) {
-  const datas = novas.map(r => r.data).sort();
-  return {
-    lidas: p.registros.length, novas: novas.length, duplicadas: p.registros.length - novas.length,
-    ignoradas: p.ignoradas, de: datas[0] || '', ate: datas[datas.length - 1] || '',
-    valorNovo: novas.reduce((s, r) => s + r.vt, 0),
-    vendedores: Object.keys(novas.reduce((o, r) => { o[r.vendedor] = 1; return o; }, {})).length
-  };
-}
-
-function gravarImportacao_(p, origem, arquivo) {
+function gravar_(p, origem, arquivo, opcoes) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
-    const existentes = chavesExistentes_();
-    const vendCad = {}; readTable_(SH.VEN).forEach(v => { vendCad[norm_(v.Nome)] = v; });
-    const vistos = {};
-    const novas = p.registros.filter(r => {
-      const k = chaveVenda_(r);
-      if (existentes[k] || vistos[k]) return false;
-      vistos[k] = 1; return true;
-    });
     const id = 'IMP-' + Utilities.formatDate(new Date(), tz_(), 'yyyyMMdd-HHmmss');
     const agora = new Date();
-    const linhas = novas.map(r => {
-      const cad = vendCad[norm_(r.vendedor)] || {};
-      const [a, m, d] = r.data.split('-').map(Number);
-      return [chaveVenda_(r), new Date(a, m - 1, d), a, m, r.vendedor, r.gestor || cad.Gestor || '',
-        r.unidade || cad.Unidade || '', r.uf, r.produto, r.codigo, r.nf, r.qtd, r.vu, r.vt, r.cliente, r.cnpj, r.opp, id, agora, r.linha || 'Transacional'];
-    });
-    if (linhas.length) {
-      appendRows_(SH.BASE, linhas);
-      const sh = sheet_(SH.BASE);
-      sh.getRange(2, 2, sh.getLastRow() - 1, 1).setNumberFormat('dd/MM/yyyy');
-      sh.getRange(2, 13, sh.getLastRow() - 1, 2).setNumberFormat('R$ #,##0.00');
-    }
-    const res = resumoRegistros_(p, novas);
+    let res;
+    if (p.tipo === 'ESTOQUE') res = gravarEstoque_(p, id, opcoes.dataPosicao || fmtDate_(agora));
+    else res = gravarVendas_(p, id, agora);
     res.importacaoId = id;
-    appendRows_(SH.IMP, [[id, agora, origem, arquivo, res.lidas, res.novas, res.duplicadas, res.ignoradas,
-      res.de, res.ate, res.valorNovo, Session.getActiveUser().getEmail()]]);
-    if (novas.length) res.equipe = sincronizarEquipe();
+    appendRows_(SH.IMP, [[id, agora, origem + ' • ' + p.tipo, arquivo, res.lidas, res.novas, res.duplicadas || 0, res.ignoradas || 0,
+      res.de || res.dataPosicao || '', res.ate || res.dataPosicao || '', res.valorNovo || res.unidades || 0, Session.getActiveUser().getEmail()]]);
+    if (p.tipo !== 'ESTOQUE' && res.novas) res.equipe = sincronizarEquipe();
+    res.produtosNovos = sincronizarProdutos_();
+    sincronizarUnidades_();
     return res;
   } finally { lock.releaseLock(); }
 }
 
-/** Desfaz uma importação (remove as linhas daquele lote). */
+function gravarVendas_(p, id, agora) {
+  const c = classificar_(p);
+  let substituidas = 0;
+  // NFs substituem linhas do funil da mesma oportunidade + modelo
+  if (p.tipo === 'NF' && Object.keys(c.oppNFArquivo).length) substituidas = removerLinhasBase_(r =>
+    String(r[20]) === 'Funil' && String(r[19]) !== 'Industrial' && c.oppNFArquivo[chaveOppModelo_(r[16], r[22] || modelo_(r[8]))]);
+  const vendCad = {}; readTable_(SH.VEN).forEach(v => { vendCad[norm_(v.Nome)] = v; });
+  const linhas = c.novas.map(r => {
+    const cad = vendCad[norm_(r.vendedor)] || {};
+    const [a, m, d] = r.data.split('-').map(Number);
+    return [r.chave, new Date(a, m - 1, d), a, m, r.vendedor, r.gestor || cad.Gestor || '', r.unidade || cad.Unidade || '', r.uf,
+      r.produto, r.codigo, r.nf, r.qtd, r.vu, r.vt, r.cliente, r.cnpj, r.opp, id, agora, r.linha, r.fonte, r.categoria, r.modelo, r.fase];
+  });
+  if (linhas.length) {
+    appendRows_(SH.BASE, linhas);
+    const sh = sheet_(SH.BASE);
+    sh.getRange(2, 2, sh.getLastRow() - 1, 1).setNumberFormat('dd/MM/yyyy');
+    sh.getRange(2, 13, sh.getLastRow() - 1, 2).setNumberFormat('R$ #,##0.00');
+  }
+  const res = resumoVendas_(p, c);
+  res.substituidas = substituidas;
+  return res;
+}
+
+function gravarEstoque_(p, id, dataPosicao) {
+  const sh = sheet_(SH.EST);
+  const n = sh.getLastRow() - 1;
+  const res = resumoEstoque_(p, dataPosicao);
+  if (n > 0) {
+    const iso = d => d instanceof Date ? fmtDate_(d) : String(d).slice(0, 10);
+    const dados = sh.getRange(2, 1, n, HDR.Estoque.length).getValues();
+    const manter = dados.filter(r => iso(r[0]) !== dataPosicao);
+    if (manter.length !== dados.length) {
+      sh.getRange(2, 1, n, HDR.Estoque.length).clearContent();
+      if (manter.length) sh.getRange(2, 1, manter.length, HDR.Estoque.length).setValues(manter);
+    }
+  }
+  const [a, m, d] = dataPosicao.split('-').map(Number);
+  const dt = new Date(a, m - 1, d);
+  appendRows_(SH.EST, p.registros.map(r => [dt, r.empresa, r.cidade, r.local, r.localizacao, r.codigo, r.descricao, r.modelo, r.saldo, id]));
+  sh.getRange(2, 1, sh.getLastRow() - 1, 1).setNumberFormat('dd/MM/yyyy');
+  return res;
+}
+
+function removerLinhasBase_(filtro) {
+  const sh = sheet_(SH.BASE);
+  const n = sh.getLastRow() - 1;
+  if (n < 1) return 0;
+  const dados = sh.getRange(2, 1, n, HDR.Base_Vendas.length).getValues();
+  const manter = dados.filter(r => !filtro(r));
+  const removidas = dados.length - manter.length;
+  if (removidas) {
+    sh.getRange(2, 1, n, HDR.Base_Vendas.length).clearContent();
+    if (manter.length) sh.getRange(2, 1, manter.length, HDR.Base_Vendas.length).setValues(manter);
+  }
+  return removidas;
+}
+
+/** Desfaz uma importação (remove as linhas daquele lote, de vendas ou de estoque). */
 function removerImportacao(importacaoId) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
-    const sh = sheet_(SH.BASE);
+    let removidas = removerLinhasBase_(r => r[17] === importacaoId);
+    const sh = sheet_(SH.EST);
     const n = sh.getLastRow() - 1;
-    if (n < 1) return 0;
-    const dados = sh.getRange(2, 1, n, HDR.Base_Vendas.length).getValues();
-    const manter = dados.filter(r => r[17] !== importacaoId);
-    const removidas = dados.length - manter.length;
-    sh.getRange(2, 1, n, HDR.Base_Vendas.length).clearContent();
-    if (manter.length) sh.getRange(2, 1, manter.length, HDR.Base_Vendas.length).setValues(manter);
-    const imps = readTable_(SH.IMP).map(r => {
-      if (r.Importacao_ID === importacaoId) r.Arquivo = '[DESFEITA] ' + r.Arquivo;
+    if (n > 0) {
+      const dados = sh.getRange(2, 1, n, HDR.Estoque.length).getValues();
+      const manter = dados.filter(r => r[9] !== importacaoId);
+      if (manter.length !== dados.length) {
+        removidas += dados.length - manter.length;
+        sh.getRange(2, 1, n, HDR.Estoque.length).clearContent();
+        if (manter.length) sh.getRange(2, 1, manter.length, HDR.Estoque.length).setValues(manter);
+      }
+    }
+    writeTable_(SH.IMP, readTable_(SH.IMP).map(r => {
+      if (r.Importacao_ID === importacaoId && !/^\[DESFEITA\]/.test(r.Arquivo)) r.Arquivo = '[DESFEITA] ' + r.Arquivo;
       return r;
-    });
-    writeTable_(SH.IMP, imps);
+    }));
     return removidas;
   } finally { lock.releaseLock(); }
 }

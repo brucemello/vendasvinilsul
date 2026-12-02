@@ -10,6 +10,7 @@
  *  FECHAMENTO           – fechamento do mês anterior (por gestor, vendedor, produto) [+ IA]
  *  RANKING              – ranking parcial do mês para a equipe
  *  LEMBRETE_IMPORTACAO  – lembra a gestora de importar quando a última importação tem mais de N dias
+ *  ESTOQUE              – estoque × giro: ruptura, risco, excesso, sem giro e sugestão de compra (Parametro = horizonte em meses)
  *
  * Destinatários: GESTORA, GESTORES, VENDEDORES e/ou e-mails separados por ";".
  *  - Em SEM_VENDA e META_RISCO, "VENDEDORES" = cada vendedor recebe o seu e-mail individual, com o gestor em cópia.
@@ -25,7 +26,8 @@ function AUT_DEFAULT() {
     { ID: 'A03', Ativo: false, Nome: 'Meta em risco (meio do mês)', Tipo: 'META_RISCO', Frequencia: 'MENSAL', Dia: 15, Hora: 9, Parametro: 80, Destinatarios: 'VENDEDORES;GESTORES;GESTORA', Incluir_IA: 'N', Ultimo_Disparo: '', Observacao: 'Abaixo de 80% do ritmo esperado' },
     { ID: 'A04', Ativo: true, Nome: 'Fechamento mensal', Tipo: 'FECHAMENTO', Frequencia: 'MENSAL', Dia: 3, Hora: 8, Parametro: '', Destinatarios: 'GESTORA', Incluir_IA: 'S', Ultimo_Disparo: '', Observacao: 'Dia 3 de cada mês' },
     { ID: 'A05', Ativo: false, Nome: 'Ranking parcial para a equipe', Tipo: 'RANKING', Frequencia: 'SEMANAL', Dia: 5, Hora: 17, Parametro: 10, Destinatarios: 'VENDEDORES;GESTORES', Incluir_IA: 'N', Ultimo_Disparo: '', Observacao: 'Sexta às 17h — Top 10' },
-    { ID: 'A06', Ativo: true, Nome: 'Lembrete de importação', Tipo: 'LEMBRETE_IMPORTACAO', Frequencia: 'SEMANAL', Dia: 1, Hora: 7, Parametro: 35, Destinatarios: 'GESTORA', Incluir_IA: 'N', Ultimo_Disparo: '', Observacao: 'Se a última importação tiver mais de 35 dias' }
+    { ID: 'A06', Ativo: true, Nome: 'Lembrete de importação', Tipo: 'LEMBRETE_IMPORTACAO', Frequencia: 'SEMANAL', Dia: 1, Hora: 7, Parametro: 35, Destinatarios: 'GESTORA', Incluir_IA: 'N', Ultimo_Disparo: '', Observacao: 'Se a última importação tiver mais de 35 dias' },
+    { ID: 'A07', Ativo: true, Nome: 'Estoque e sugestão de compra', Tipo: 'ESTOQUE', Frequencia: 'SEMANAL', Dia: 1, Hora: 8, Parametro: 3, Destinatarios: 'GESTORA', Incluir_IA: 'S', Ultimo_Disparo: '', Observacao: 'Ruptura, risco, excesso e o que comprar para os próximos 3 meses' }
   ];
 }
 
@@ -106,6 +108,7 @@ function executarRegra_(r, teste) {
     case 'FECHAMENTO': return regraFechamento_(r, ctx);
     case 'RANKING': return regraRanking_(r, ctx);
     case 'LEMBRETE_IMPORTACAO': return regraLembrete_(r, ctx);
+    case 'ESTOQUE': return regraEstoque_(r, ctx);
     default: throw new Error('Tipo de automação desconhecido: ' + r.Tipo);
   }
 }
@@ -135,7 +138,9 @@ function metaDe_(ctx, ano, mes, nivel, nome) {
   if (nivel === 'Geral') {
     const g = ms.filter(m => m.Nivel === 'Geral');
     if (g.length) return soma_(g, m => Number(m.Meta_Valor) || 0);
-    return soma_(ms.filter(m => m.Nivel === 'Vendedor'), m => Number(m.Meta_Valor) || 0);
+    const v = ms.filter(m => m.Nivel === 'Vendedor');
+    if (v.length) return soma_(v, m => Number(m.Meta_Valor) || 0);
+    return soma_(ms.filter(m => m.Nivel === 'Linha'), m => Number(m.Meta_Valor) || 0);
   }
   if (nivel === 'Gestor') {
     const g = ms.filter(m => m.Nivel === 'Gestor' && norm_(m.Nome) === norm_(nome));
@@ -503,4 +508,120 @@ function regraLembrete_(r, ctx) {
       ' e os dados vão até <b>' + DTBR_(ctx.corte) + '</b>.</p><p>Exporte o relatório "Vendeu/Ganhou" do Salesforce e importe no painel (aba <b>Importar</b>). ' +
       'Pode importar o relatório completo: o painel ignora as NFs que já existem.</p>'));
   return 'Lembrete enviado (última importação há ' + dias + ' dias).';
+}
+
+// ---------------------------------------------------------------- Estoque × vendas (mesmas regras do painel)
+
+/**
+ * Para cada modelo de equipamento:
+ *  giro médio = unidades vendidas nos últimos N meses fechados / N
+ *  disponível = saldo nos locais configurados como disponíveis (padrão: ESTOQUE)
+ *  cobertura  = disponível / giro (meses)
+ *  necessidade = giro × (horizonte + prazo de reposição) × fator da meta + estoque de segurança
+ *  sugestão de compra = necessidade − disponível (se positivo)
+ * O fator da meta ajusta o giro quando há metas cadastradas para o horizonte (meta ÷ ritmo atual).
+ */
+function analiseEstoque_(ctx, horizonte) {
+  const est = lerEstoque_();
+  if (!est.linhas.length) return null;
+  const cfg = ctx.cfg;
+  const N = Number(cfg.ESTOQUE_BASE_MESES || 3), H = Number(horizonte || cfg.ESTOQUE_HORIZONTE_MESES || 3);
+  const SEG = Number(cfg.ESTOQUE_SEGURANCA_MESES || 1), EXC = Number(cfg.ESTOQUE_EXCESSO_MESES || 6), LEAD = Number(cfg.LEAD_TIME_PADRAO || 45);
+  const disp = String(cfg.ESTOQUE_LOCAIS_DISPONIVEIS || 'ESTOQUE').toUpperCase().split(/[;,]/).map(x => x.trim()).filter(String);
+  const prods = {}; readTable_(SH.PROD).forEach(p => { prods[String(p.Modelo).toUpperCase()] = p; });
+  // meses fechados da base
+  const [cy, cm, cd] = (ctx.corte || ctx.hoje).split('-').map(Number);
+  const completo = cd === new Date(cy, cm, 0).getDate();
+  const fim = new Date(cy, completo ? cm - 1 : cm - 2, 1);
+  const meses = []; for (let i = N - 1; i >= 0; i--) { const d = new Date(fim.getFullYear(), fim.getMonth() - i, 1); meses.push(d.getFullYear() * 100 + d.getMonth() + 1); }
+  const doze = []; for (let i = 11; i >= 0; i--) { const d = new Date(fim.getFullYear(), fim.getMonth() - i, 1); doze.push(d.getFullYear() * 100 + d.getMonth() + 1); }
+  const ym = v => Number(v[0].slice(0, 4)) * 100 + Number(v[0].slice(5, 7));
+  const eq = ctx.vendas.filter(v => v[16] === 'Equipamento');
+  const m = {};
+  const get = k => m[k] = m[k] || { modelo: k, desc: '', qBase: 0, q12: 0, v12: 0, vTot: 0, qTot: 0, disp: 0, outros: 0, ult: '', porLocal: {} };
+  eq.forEach(v => {
+    const o = get(String(v[17]).toUpperCase()); const p = ym(v);
+    if (!o.desc) o.desc = v[5];
+    if (meses.indexOf(p) >= 0) o.qBase += v[8];
+    if (doze.indexOf(p) >= 0) { o.q12 += v[8]; o.v12 += v[9]; }
+    o.qTot += v[8]; o.vTot += v[9];
+    if (v[0] > o.ult) o.ult = v[0];
+  });
+  est.linhas.forEach(l => {
+    const o = get(String(l[5]).toUpperCase()); if (!o.desc) o.desc = l[4];
+    if (disp.indexOf(String(l[2]).toUpperCase()) >= 0) o.disp += l[6]; else o.outros += l[6];
+    o.porLocal[l[2]] = (o.porLocal[l[2]] || 0) + l[6];
+  });
+  // fator da meta: meta dos próximos H meses ÷ ritmo atual de faturamento (equipamentos)
+  const ritmo = eq.filter(v => meses.indexOf(ym(v)) >= 0).reduce((s, v) => s + v[9], 0) / N;
+  let metaH = 0; const ini = new Date(cy, cm - (completo ? 0 : 1), 1);
+  for (let i = 0; i < H; i++) { const d = new Date(ini.getFullYear(), ini.getMonth() + i, 1); metaH += metaDe_(ctx, d.getFullYear(), d.getMonth() + 1, 'Geral'); }
+  const fator = metaH && ritmo ? metaH / (ritmo * H) : 1;
+  const linhas = Object.keys(m).map(k => {
+    const o = m[k], p = prods[k] || {};
+    if (p.Ativo !== undefined && p.Ativo !== '' && !isTrue_(p.Ativo)) return null;
+    if (!o.disp && !o.outros && !o.qBase) return null;
+    const giro = o.qBase / N;
+    const lead = Number(p.Lead_Time_Dias || LEAD) / 30;
+    const preco = o.q12 ? o.v12 / o.q12 : (o.qTot ? o.vTot / o.qTot : 0);
+    const cobertura = giro ? o.disp / giro : (o.disp ? Infinity : 0);
+    const necessidade = giro * fator * (H + lead) + Math.max(giro * SEG, Number(p.Estoque_Minimo || 0));
+    const industrial = (p.Linha || '') === 'Industrial';
+    // industrial (representação) é faturado pela Epson sob encomenda: não entra na sugestão de compra
+    // uma única venda no período não justifica compra para estoque (trata como venda sob pedido)
+    const esporadico = o.qBase <= 1 && o.disp <= 0 && !Number(p.Estoque_Minimo || 0);
+    const sugestao = industrial || esporadico ? 0 : Math.max(0, Math.ceil(necessidade - o.disp));
+    const diasSemVenda = o.ult ? diasEntre_(o.ult, ctx.corte || ctx.hoje) : 9999;
+    let status = 'OK';
+    if (industrial && o.disp <= 0) status = 'Sob encomenda';
+    else if (o.disp <= 0 && giro === 0) status = 'Sem demanda';
+    else if (esporadico) status = 'Esporádico';
+    else if (o.disp <= 0 && giro > 0) status = 'Ruptura';
+    else if (giro === 0 && o.disp > 0) status = diasSemVenda > 90 ? 'Sem giro' : 'Excesso';
+    else if (giro > 0 && cobertura < lead + SEG) status = 'Risco';
+    else if (cobertura > EXC) status = 'Excesso';
+    return { modelo: k, descricao: p.Descricao || o.desc, linha: p.Linha || 'Transacional', giro: giro, disp: o.disp, outros: o.outros,
+      cobertura: cobertura, preco: preco, custo: Number(p.Custo_Unitario || 0), necessidade: necessidade, sugestao: sugestao,
+      valorSugestao: sugestao * (Number(p.Custo_Unitario || 0) || preco), ultimaVenda: o.ult, diasSemVenda: diasSemVenda, status: status, porLocal: o.porLocal };
+  }).filter(Boolean).sort((a, b) => b.giro - a.giro);
+  return { posicao: est.posicao, base: N, horizonte: H, fatorMeta: fator, metaHorizonte: metaH, ritmoMensal: ritmo, locaisDisponiveis: disp, modelos: linhas };
+}
+
+function regraEstoque_(r, ctx) {
+  const a = analiseEstoque_(ctx, Number(r.Parametro || 0) || undefined);
+  if (!a) return 'Sem posição de estoque importada.';
+  const por = st => a.modelos.filter(x => x.status === st);
+  const rup = por('Ruptura'), ris = por('Risco'), exc = por('Excesso'), sem = por('Sem giro');
+  const comprar = a.modelos.filter(x => x.sugestao > 0).sort((x, y) => y.valorSugestao - x.valorSugestao);
+  const un = a.modelos.reduce((s, x) => s + x.disp, 0);
+  const valorEst = a.modelos.reduce((s, x) => s + x.disp * x.preco, 0);
+  const cob = x => isFinite(x.cobertura) ? x.cobertura.toFixed(1).replace('.', ',') + ' m' : '—';
+  let corpo = kpis_([
+    ['Disponível para venda', un + ' un', 'Potencial ' + BRL_(valorEst)],
+    ['Ruptura / risco', rup.length + ' / ' + ris.length, 'modelos'],
+    ['Excesso / sem giro', exc.length + ' / ' + sem.length, 'modelos'],
+    ['Sugestão de compra', comprar.reduce((s, x) => s + x.sugestao, 0) + ' un', BRL_(comprar.reduce((s, x) => s + x.valorSugestao, 0))]
+  ]);
+  corpo += '<p style="font-size:12px;color:#666">Posição de ' + DTBR_(a.posicao) + ' • giro médio dos últimos ' + a.base + ' meses fechados • horizonte de ' + a.horizonte +
+    ' meses + prazo de reposição' + (a.metaHorizonte ? ' • demanda ajustada à meta (×' + a.fatorMeta.toFixed(2).replace('.', ',') + ')' : '') + '.</p>';
+  if (comprar.length) {
+    corpo += h3_('O que comprar');
+    corpo += tabela_(['Modelo', 'Status', 'Giro/mês', 'Disponível', 'Cobertura', 'Comprar', 'Valor est.'],
+      comprar.slice(0, 15).map(x => [ESC_(x.modelo), x.status === 'Ruptura' ? '<b style="color:#c62828">✖ Ruptura</b>' : x.status === 'Risco' ? '<b style="color:#b37400">▲ Risco</b>' : ESC_(x.status),
+        x.giro.toFixed(1).replace('.', ','), x.disp, cob(x), '<b>' + x.sugestao + '</b>', BRL_(x.valorSugestao)]), ['left', 'left', 'right', 'right', 'right', 'right', 'right']);
+  }
+  if (exc.length || sem.length) {
+    corpo += h3_('Estoque parado ou em excesso');
+    corpo += tabela_(['Modelo', 'Status', 'Disponível', 'Cobertura', 'Última venda', 'Valor parado'],
+      exc.concat(sem).sort((x, y) => y.disp * y.preco - x.disp * x.preco).slice(0, 12).map(x => [ESC_(x.modelo), ESC_(x.status), x.disp, cob(x), DTBR_(x.ultimaVenda), BRL_(x.disp * x.preco)]),
+      ['left', 'left', 'right', 'right', 'center', 'right']);
+  }
+  corpo += blocoIA_(ctx, r, { posicao: a.posicao, horizonteMeses: a.horizonte, fatorMeta: a.fatorMeta, ritmoMensal: a.ritmoMensal,
+    modelos: a.modelos.slice(0, 30).map(x => ({ modelo: x.modelo, linha: x.linha, status: x.status, giroMes: +x.giro.toFixed(2), disponivel: x.disp, outrosLocais: x.outros,
+      coberturaMeses: isFinite(x.cobertura) ? +x.cobertura.toFixed(1) : null, sugestaoCompra: x.sugestao, precoMedio: Math.round(x.preco) })) },
+    'Analise o estoque contra o giro de vendas: o que comprar primeiro, o que está parado e como girar (promoção, transferência entre filiais, demonstração), em até 200 palavras.');
+  const d = destinos_(r, ctx);
+  enviar_(ctx, d.lista, [], 'Estoque × vendas: ' + rup.length + ' ruptura(s), ' + ris.length + ' em risco',
+    emailHtml_(ctx, 'Estoque e sugestão de compra', 'Posição de ' + DTBR_(a.posicao), corpo));
+  return a.modelos.length + ' modelos; ' + rup.length + ' ruptura, ' + ris.length + ' risco, ' + comprar.length + ' com sugestão de compra.';
 }

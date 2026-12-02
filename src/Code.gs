@@ -2,16 +2,17 @@
  * Painel de Gestão de Vendas — Epson | Vinisul
  * Núcleo: estrutura da planilha, menu, web app e API de dados para o painel.
  */
-const APP = { nome: 'Painel de Gestão de Vendas', versao: '1.0.0' };
+const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.0.0' };
 
 const SH = {
   BASE: 'Base_Vendas', IMP: 'Importacoes', GES: 'Gestores', VEN: 'Vendedores', MET: 'Metas',
-  AUT: 'Automacoes', LOG: 'Log_Disparos', IA: 'Historico_IA', CFG: 'Config'
+  AUT: 'Automacoes', LOG: 'Log_Disparos', IA: 'Historico_IA', CFG: 'Config',
+  EST: 'Estoque', PROD: 'Produtos', UNI: 'Unidades'
 };
 
 const HDR = {
   Base_Vendas: ['Chave', 'Data', 'Ano', 'Mes', 'Vendedor', 'Gestor', 'Unidade', 'UF', 'Produto', 'Codigo', 'NF',
-    'Quantidade', 'Valor_Unitario', 'Valor_Total', 'Cliente', 'CNPJ_CPF', 'Oportunidade', 'Importacao_ID', 'Importado_Em', 'Linha'],
+    'Quantidade', 'Valor_Unitario', 'Valor_Total', 'Cliente', 'CNPJ_CPF', 'Oportunidade', 'Importacao_ID', 'Importado_Em', 'Linha', 'Fonte', 'Categoria', 'Modelo', 'Fase'],
   Importacoes: ['Importacao_ID', 'Data_Hora', 'Origem', 'Arquivo', 'Linhas_Lidas', 'Novas', 'Duplicadas', 'Ignoradas',
     'Periodo_De', 'Periodo_Ate', 'Valor_Novo', 'Usuario'],
   Gestores: ['Nome', 'Email', 'Telefone', 'Unidade', 'Ativo', 'Observacao'],
@@ -21,8 +22,14 @@ const HDR = {
     'Ultimo_Disparo', 'Observacao'],
   Log_Disparos: ['Data_Hora', 'Automacao', 'Tipo', 'Destinatarios', 'Status', 'Detalhe'],
   Historico_IA: ['Data_Hora', 'Usuario', 'Pergunta', 'Resposta', 'Modelo'],
-  Config: ['Chave', 'Valor', 'Descricao']
+  Config: ['Chave', 'Valor', 'Descricao'],
+  Estoque: ['Data_Posicao', 'Empresa', 'Unidade', 'Local', 'Localizacao', 'Codigo', 'Descricao', 'Modelo', 'Saldo', 'Importacao_ID'],
+  Produtos: ['Modelo', 'Descricao', 'Linha', 'Categoria', 'Custo_Unitario', 'Lead_Time_Dias', 'Estoque_Minimo', 'Ativo', 'Observacao'],
+  Unidades: ['Codigo_Estoque', 'Cidade', 'Unidade_Venda', 'Observacao']
 };
+
+/** Códigos de filial do estoque sem número no nome da unidade de venda (ex.: VS-SP). */
+const UNIDADES_PADRAO_ = { '21': 'VS-SP', '11': 'VS-PR', '61': 'VS-SC', '31': 'VS-RS', '141': 'VS-RJ-141', '151': 'VS-GO-151', '171': 'VS-MG-171', '191': 'VS-DF-191' };
 
 const CFG_DEFAULT = [
   ['EMPRESA', 'Vinisul • Epson', 'Nome exibido no painel e nos e-mails'],
@@ -31,7 +38,13 @@ const CFG_DEFAULT = [
   ['GEMINI_MODELO', 'gemini-3.6-flash', 'Modelo do Gemini usado nas análises'],
   ['DIAS_ALERTA_SEM_VENDA', '45', 'Dias sem venda para marcar o vendedor em alerta no painel'],
   ['CRESCIMENTO_PADRAO', '15', '% de crescimento sugerido no planejamento de metas'],
-  ['URL_PAINEL', '', 'Link do painel (Web App) para incluir nos e-mails']
+  ['URL_PAINEL', '', 'Link do painel (Web App) para incluir nos e-mails'],
+  ['ESTOQUE_LOCAIS_DISPONIVEIS', 'ESTOQUE', 'Locais do estoque que contam como disponíveis para venda (separe por ;)'],
+  ['ESTOQUE_BASE_MESES', '6', 'Meses fechados usados para calcular o giro médio'],
+  ['ESTOQUE_HORIZONTE_MESES', '3', 'Horizonte (meses) da necessidade de compra'],
+  ['ESTOQUE_SEGURANCA_MESES', '1', 'Estoque de segurança, em meses de venda'],
+  ['ESTOQUE_EXCESSO_MESES', '6', 'Cobertura acima disso é considerada excesso'],
+  ['LEAD_TIME_PADRAO', '45', 'Prazo padrão de reposição (dias) quando o produto não tem um']
 ];
 
 // ---------------------------------------------------------------- Menu / Web App
@@ -68,7 +81,11 @@ function setup() {
   const atuais = readTable_(SH.CFG).map(r => r.Chave);
   const faltam = CFG_DEFAULT.filter(r => atuais.indexOf(r[0]) < 0);
   if (faltam.length) cfgSh.getRange(cfgSh.getLastRow() + 1, 1, faltam.length, 3).setValues(faltam);
-  if (readTable_(SH.AUT).length === 0) writeTable_(SH.AUT, AUT_DEFAULT());
+  const auts = readTable_(SH.AUT);
+  const idsAut = auts.map(a => a.ID);
+  const novasAut = AUT_DEFAULT().filter(a => idsAut.indexOf(a.ID) < 0);
+  if (novasAut.length) writeTable_(SH.AUT, auts.concat(novasAut));
+  sincronizarUnidades_();
   instalarGatilhos();
   try {
     SpreadsheetApp.getUi().alert('Painel configurado ✅\n\nAbra pelo menu "📊 Painel de Vendas > Abrir painel" e faça a primeira importação.');
@@ -91,9 +108,19 @@ function ss_() {
   return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
 }
 
+const HDR_OK_ = {};
 function sheet_(name) {
   const s = ss_();
   let sh = s.getSheetByName(name);
+  if (sh && HDR[name] && !HDR_OK_[name]) {
+    // versões novas acrescentam colunas no fim: completa o cabeçalho de planilhas antigas
+    const h = HDR[name];
+    const atual = sh.getRange(1, 1, 1, h.length).getValues()[0];
+    if (atual.some((v, i) => v !== h[i])) {
+      sh.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold').setBackground('#0e3d7e').setFontColor('#ffffff');
+    }
+    HDR_OK_[name] = true;
+  }
   if (!sh) {
     sh = s.insertSheet(name);
     const h = HDR[name];
@@ -155,6 +182,13 @@ function norm_(s) {
 
 /** Carrega tudo o que o painel precisa em uma única chamada. */
 function getBootstrap() {
+  // versões novas trazem automações novas: inclui as que faltam sem mexer nas existentes
+  const auts = readTable_(SH.AUT);
+  if (auts.length) {
+    const ids = auts.map(x => x.ID);
+    const faltam = AUT_DEFAULT().filter(x => ids.indexOf(x.ID) < 0);
+    if (faltam.length) writeTable_(SH.AUT, auts.concat(faltam));
+  }
   return {
     vendas: lerVendas_(),
     gestores: readTable_(SH.GES),
@@ -164,6 +198,9 @@ function getBootstrap() {
     importacoes: readTable_(SH.IMP).reverse().slice(0, 100),
     logs: readTable_(SH.LOG).reverse().slice(0, 100),
     historicoIA: readTable_(SH.IA).reverse().slice(0, 30),
+    estoque: lerEstoque_(),
+    produtos: readTable_(SH.PROD),
+    unidades: readTable_(SH.UNI),
     config: getConfigPublica_(),
     usuario: Session.getActiveUser().getEmail(),
     hoje: fmtDate_(new Date()),
@@ -173,7 +210,8 @@ function getBootstrap() {
 
 /**
  * Vendas em formato compacto (array de arrays) para o painel:
- * [0 data, 1 vendedor, 2 gestor, 3 unidade, 4 uf, 5 produto, 6 codigo, 7 nf, 8 qtd, 9 valor, 10 cliente, 11 cnpj, 12 oportunidade, 13 importacao]
+ * [0 data, 1 vendedor, 2 gestor, 3 unidade, 4 uf, 5 produto, 6 codigo, 7 nf, 8 qtd, 9 valor, 10 cliente, 11 cnpj, 12 oportunidade, 13 importacao,
+ *  14 linha, 15 fonte, 16 categoria, 17 modelo, 18 fase]
  */
 function lerVendas_() {
   const sh = sheet_(SH.BASE);
@@ -184,7 +222,8 @@ function lerVendas_() {
     .map(r => [
       r[1] instanceof Date ? fmtDate_(r[1]) : String(r[1]).slice(0, 10),
       String(r[4]), String(r[5]), String(r[6]), String(r[7]), String(r[8]), String(r[9]), String(r[10]),
-      Number(r[11]) || 0, Number(r[13]) || 0, String(r[14]).trim(), String(r[15]), String(r[16]), String(r[17])
+      Number(r[11]) || 0, Number(r[13]) || 0, String(r[14]).trim(), String(r[15]), String(r[16]), String(r[17]),
+      String(r[19] || 'Transacional'), String(r[20] || 'NF'), String(r[21] || categoria_(r[8])), String(r[22] || modelo_(r[8])), String(r[23] || '')
     ]);
 }
 
@@ -211,14 +250,15 @@ function salvarConfig(obj) {
 
 /** Salva uma tabela de cadastro inteira (Gestores, Vendedores, Automacoes). */
 function salvarTabela(nome, linhas) {
-  const permitidas = [SH.GES, SH.VEN, SH.AUT];
+  const permitidas = [SH.GES, SH.VEN, SH.AUT, SH.PROD, SH.UNI];
   if (permitidas.indexOf(nome) < 0) throw new Error('Tabela não permitida: ' + nome);
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     if (nome === SH.AUT) {
       linhas.forEach((r, i) => { if (!r.ID) r.ID = 'A' + Utilities.getUuid().slice(0, 6).toUpperCase(); });
     }
-    writeTable_(nome, linhas.filter(r => String(r.Nome || '').trim()));
+    const chave = { Produtos: 'Modelo', Unidades: 'Codigo_Estoque' }[nome] || 'Nome';
+    writeTable_(nome, linhas.filter(r => String(r[chave] || '').trim()));
   } finally { lock.releaseLock(); }
   return readTable_(nome);
 }
@@ -263,4 +303,80 @@ function sincronizarEquipe() {
   if (ng) writeTable_(SH.GES, ges);
   if (nv) writeTable_(SH.VEN, ven);
   return { gestoresNovos: ng, vendedoresNovos: nv, gestores: readTable_(SH.GES), vendedores: readTable_(SH.VEN) };
+}
+
+// ---------------------------------------------------------------- Estoque, produtos e unidades
+
+/** Última posição de estoque + histórico resumido (total por data). */
+function lerEstoque_() {
+  const sh = sheet_(SH.EST);
+  const n = sh.getLastRow() - 1;
+  if (n < 1) return { posicao: '', linhas: [], historico: [] };
+  const v = sh.getRange(2, 1, n, HDR.Estoque.length).getValues().filter(r => r[0] !== '' && r[0] !== null);
+  const iso = d => d instanceof Date ? fmtDate_(d) : String(d).slice(0, 10);
+  const hist = {};
+  v.forEach(r => { const d = iso(r[0]); hist[d] = (hist[d] || 0) + (Number(r[8]) || 0); });
+  const datas = Object.keys(hist).sort();
+  const ultima = datas[datas.length - 1];
+  return {
+    posicao: ultima,
+    // [0 empresa, 1 cidade, 2 local, 3 codigo, 4 descricao, 5 modelo, 6 saldo]
+    linhas: v.filter(r => iso(r[0]) === ultima).map(r => [String(r[1]), String(r[2]), String(r[3]), String(r[5]), String(r[6]), String(r[7] || modelo_(r[6])), Number(r[8]) || 0]),
+    historico: datas.map(d => ({ data: d, unidades: hist[d] }))
+  };
+}
+
+/** Cadastra modelos novos (vendas de equipamento + estoque) na aba Produtos. */
+function sincronizarProdutos_() {
+  const prods = readTable_(SH.PROD);
+  const tem = {}; prods.forEach(p => { tem[String(p.Modelo).toUpperCase()] = 1; });
+  const info = {};
+  lerVendas_().forEach(r => {
+    if (r[16] !== 'Equipamento' || !r[17]) return;
+    const k = r[17].toUpperCase();
+    const o = info[k] = info[k] || { desc: {}, ind: 0, rev: 0 };
+    o.desc[r[5]] = (o.desc[r[5]] || 0) + 1;
+    if (r[14] === 'Industrial') o.ind++; else o.rev++;
+  });
+  lerEstoque_().linhas.forEach(r => {
+    const k = String(r[5]).toUpperCase(); if (!k) return;
+    const o = info[k] = info[k] || { desc: {}, ind: 0, rev: 0 };
+    o.desc[r[4]] = (o.desc[r[4]] || 0) + 1;
+  });
+  let novos = 0, mudou = false;
+  // linha dos produtos criados automaticamente acompanha onde o modelo mais vende (representação = industrial)
+  prods.forEach(p => {
+    const o = info[String(p.Modelo).toUpperCase()];
+    if (!o || p.Observacao !== 'Criado automaticamente') return;
+    const lin = o.ind && o.ind >= o.rev ? 'Industrial' : 'Transacional';
+    if (p.Linha !== lin) { p.Linha = lin; mudou = true; }
+  });
+  Object.keys(info).forEach(k => {
+    if (tem[k]) return;
+    const d = Object.keys(info[k].desc).sort((a, b) => info[k].desc[b] - info[k].desc[a])[0] || k;
+    prods.push({ Modelo: k, Descricao: d, Linha: info[k].ind && info[k].ind >= info[k].rev ? 'Industrial' : 'Transacional', Categoria: 'Equipamento',
+      Custo_Unitario: '', Lead_Time_Dias: '', Estoque_Minimo: '', Ativo: true, Observacao: 'Criado automaticamente' });
+    novos++;
+  });
+  if (novos || mudou) writeTable_(SH.PROD, prods.sort((a, b) => String(a.Modelo).localeCompare(String(b.Modelo))));
+  return novos;
+}
+
+/** Relaciona o código de filial do estoque com a unidade de venda do Salesforce. */
+function sincronizarUnidades_() {
+  const unis = readTable_(SH.UNI);
+  const tem = {}; unis.forEach(u => { tem[String(u.Codigo_Estoque)] = 1; });
+  const vendasUni = {}; lerVendas_().forEach(r => { if (r[3]) vendasUni[r[3]] = 1; });
+  const porDigito = {}; Object.keys(vendasUni).forEach(u => { const m = u.match(/(\d{2,4})\s*$/); if (m) porDigito[m[1]] = u; });
+  const cidades = {}; lerEstoque_().linhas.forEach(r => { cidades[r[0]] = r[1]; });
+  Object.keys(UNIDADES_PADRAO_).forEach(c => { if (!(c in cidades)) cidades[c] = ''; });
+  let novos = 0;
+  Object.keys(cidades).forEach(c => {
+    if (tem[c]) return;
+    unis.push({ Codigo_Estoque: c, Cidade: cidades[c], Unidade_Venda: porDigito[c] || UNIDADES_PADRAO_[c] || '', Observacao: '' });
+    novos++;
+  });
+  unis.forEach(u => { if (!u.Cidade && cidades[String(u.Codigo_Estoque)]) u.Cidade = cidades[String(u.Codigo_Estoque)]; });
+  if (novos || unis.length) writeTable_(SH.UNI, unis.sort((a, b) => Number(a.Codigo_Estoque) - Number(b.Codigo_Estoque)));
+  return novos;
 }
