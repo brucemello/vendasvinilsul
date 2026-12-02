@@ -300,6 +300,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
           <label>Horizonte de compra (meses)<input type="number" id="eHor" min="1" max="12"></label>
           <label>Estoque de segurança (meses)<input type="number" id="eSeg" min="0" step="0.5"></label>
           <label>Excesso acima de (meses)<input type="number" id="eExc" min="1"></label>
+          <label>Ano das metas (plano anual)<select id="eAnoMeta"></select></label>
           <div style="grid-column:span 2"><div class="small muted" style="margin-bottom:6px;font-weight:500">Locais que contam como disponíveis para venda</div><div class="row" id="eLocais"></div></div>
         </div>
       </div>
@@ -313,6 +314,9 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
       <div class="card mt"><div class="card-h"><div><h3>Equipamentos: estoque, giro e sugestão de compra</h3><div class="hint">Clique no modelo para ver a análise individual • sugestão = demanda (horizonte + reposição) + segurança − disponível</div></div>
         <div class="row"><select id="eStatus"><option value="">Todos os status</option><option>Ruptura</option><option>Risco</option><option>OK</option><option>Excesso</option><option>Sem giro</option><option>Esporádico</option><option>Sob encomenda</option></select><button class="btn sm" onclick="exportarCSV('estoque')">⬇ Exportar CSV</button></div></div>
         <div class="tbl-wrap" id="tblEst"></div></div>
+      <div class="card mt"><div class="card-h"><div><h3>Quantidade por unidade</h3><div class="hint">Disponível de cada modelo em cada unidade (+ outros locais em cinza) • vermelho = a unidade vende o modelo e está sem estoque</div></div>
+        <button class="btn sm" onclick="exportarCSV('estoqueuni')">⬇ Exportar CSV</button></div>
+        <div class="tbl-wrap" id="tblEstMatriz"></div></div>
       <div class="grid g-2 mt">
         <div class="card"><h3>Estoque por filial</h3><div class="hint">Disponível × giro de cada unidade de venda</div><div class="tbl-wrap" id="tblEstUni"></div></div>
         <div class="card"><h3>Transferências sugeridas entre filiais</h3><div class="hint">Filial com sobra → filial que vende o modelo e está sem estoque</div><div class="tbl-wrap" id="tblTransf"></div></div>
@@ -895,10 +899,12 @@ function paramsEstoque(){
   if(!S.paramsEst){ const c=S.boot.config;
     S.paramsEst={ base:+c.ESTOQUE_BASE_MESES||6, hor:+c.ESTOQUE_HORIZONTE_MESES||3, seg:c.ESTOQUE_SEGURANCA_MESES===''||c.ESTOQUE_SEGURANCA_MESES==null?1:+c.ESTOQUE_SEGURANCA_MESES, exc:+c.ESTOQUE_EXCESSO_MESES||6, lead:+c.LEAD_TIME_PADRAO||45,
       locais:String(c.ESTOQUE_LOCAIS_DISPONIVEIS||'ESTOQUE').toUpperCase().split(/[;,]/).map(x=>x.trim()).filter(Boolean) };
-    $('eBase').value=String(S.paramsEst.base); $('eHor').value=S.paramsEst.hor; $('eSeg').value=S.paramsEst.seg; $('eExc').value=S.paramsEst.exc; }
+    $('eBase').value=String(S.paramsEst.base); $('eHor').value=S.paramsEst.hor; $('eSeg').value=S.paramsEst.seg; $('eExc').value=S.paramsEst.exc;
+    const ic=infoCorte(), y0=ic?ic.y:new Date().getFullYear(); const anos=[...new Set([y0,y0+1,y0+2].concat((S.boot.metas||[]).map(m=>+m.Ano)).filter(a=>a>=y0))].sort();
+    S.paramsEst.anoMeta=y0+1; $('eAnoMeta').innerHTML=anos.map(a=>'<option'+(a===y0+1?' selected':'')+'>'+a+'</option>').join(''); }
   return S.paramsEst;
 }
-['eBase','eHor','eSeg','eExc'].forEach(id=>$(id).addEventListener('change',()=>{ const P=paramsEstoque(); P.base=+$('eBase').value||6; P.hor=Math.max(1,+$('eHor').value||3); P.seg=Math.max(0,+$('eSeg').value||0); P.exc=Math.max(1,+$('eExc').value||6); renderEstoque(); }));
+['eBase','eHor','eSeg','eExc','eAnoMeta'].forEach(id=>$(id).addEventListener('change',()=>{ const P=paramsEstoque(); P.base=+$('eBase').value||6; P.hor=Math.max(1,+$('eHor').value||3); P.seg=Math.max(0,+$('eSeg').value||0); P.exc=Math.max(1,+$('eExc').value||6); P.anoMeta=+$('eAnoMeta').value||P.anoMeta; renderEstoque(); }));
 $('eStatus').addEventListener('change',()=>renderEstoque());
 function toggleLocal(l,on){ const P=paramsEstoque(); P.locais=on?[...new Set(P.locais.concat(l))]:P.locais.filter(x=>x!==l); renderEstoque(); }
 
@@ -928,9 +934,19 @@ function analiseEstoque(){
   const ritmo=soma(vEq.filter(naBase),v=>v.v)/P.base;
   const ff={ges:'',vend:'',uni:f.uni,uf:'',prod:'',lin:f.lin,cat:''};
   const mesesH=[]; for(let i=1;i<=P.hor;i++){ const t=fimIdx+i; mesesH.push([Math.floor(t/12),t%12+1]); }
-  let metaH=0, temMeta=false; mesesH.forEach(([y,mm])=>{ const x=metaMes(y,mm,ff); if(x!=null){ metaH+=x; temMeta=true; } });
-  const fator=temMeta&&ritmo?metaH/(ritmo*P.hor):1;
+  // só os meses que têm meta entram no fator (ex.: horizonte dez–fev com metas só a partir de jan)
+  let metaH=0, temMeta=false, nMeta=0; mesesH.forEach(([y,mm])=>{ const x=metaMes(y,mm,ff); if(x!=null){ metaH+=x; temMeta=true; nMeta++; } });
+  const fator=temMeta&&ritmo?metaH/(ritmo*nMeta):1;
   const metasMod={}; (S.boot.metas||[]).filter(x=>x.Nivel==='Modelo').forEach(x=>{ if(mesesH.some(([y,mm])=>+x.Ano===y&&+x.Mes===mm)){ const k=String(x.Nome).toUpperCase(); metasMod[k]=(metasMod[k]||0)+(+x.Meta_Qtd||0); } });
+  // plano anual: metas do ano escolhido (valor por mês → fator e sazonalidade; ou unidades por modelo)
+  const anoM=P.anoMeta||c.y+1, iniAno=anoM*12, idxMes=t=>[Math.floor(t/12),t%12+1];
+  const mesesAntes=[]; for(let t=fimIdx+1;t<iniAno;t++) mesesAntes.push(idxMes(t));
+  const metaAnoMes=[...Array(12)].map((_,i)=>metaMes(anoM,i+1,ff));
+  const temMetaAno=metaAnoMes.some(x=>x!=null), metaAnoValor=soma(metaAnoMes,x=>x||0);
+  const fatorAno=temMetaAno&&ritmo?metaAnoValor/(ritmo*12):null;
+  const perfilAno=temMetaAno&&metaAnoValor?metaAnoMes.map(x=>(x||0)/metaAnoValor):Array(12).fill(1/12);
+  const modAno={}; (S.boot.metas||[]).filter(x=>x.Nivel==='Modelo'&&+x.Ano===anoM).forEach(x=>{ const k=String(x.Nome).toUpperCase(); (modAno[k]=modAno[k]||Array(12).fill(0))[+x.Mes-1]+=(+x.Meta_Qtd||0); });
+  const temMetaModAno=Object.keys(modAno).length>0;
   const modelos=Object.values(m).map(o=>{
     const p=S.prodPorMod[o.modelo]||{};
     if(p.Ativo!==undefined && p.Ativo!=='' && !isTrue(p.Ativo)) return null;
@@ -953,8 +969,22 @@ function analiseEstoque(){
     else if(giro>0 && cobertura<lead+P.seg) status='Risco';
     else if(cobertura>P.exc) status='Excesso';
     const custo=+p.Custo_Unitario||0;
+    // plano anual do modelo: demanda mês a mês até o fim do ano da meta, mês em que o estoque acaba e data limite do pedido
+    let ano=null;
+    const mensalAno = modAno[o.modelo] ? modAno[o.modelo] : (fatorAno!=null ? perfilAno.map(pf=>giro*fatorAno*12*pf) : null);
+    if(mensalAno && !industrial){
+      const antes=mesesAntes.map(()=>giro*fator);
+      const serie=antes.concat(mensalAno), rotulos=mesesAntes.concat([...Array(12)].map((_,i)=>[anoM,i+1]));
+      const segUn=Math.max((soma(mensalAno)/12)*P.seg,+p.Estoque_Minimo||0);
+      let acum=0, acaba=-1; serie.forEach((d,i)=>{ acum+=d; if(acaba<0 && o.disp-acum<segUn) acaba=i; });
+      const demandaAno=soma(mensalAno), total=soma(serie);
+      const comprar=Math.max(0,Math.ceil(total+segUn-o.disp));
+      let pedirAte=null;
+      if(acaba>=0){ const [ya,ma]=rotulos.at(acaba); const tPed=ya*12+ma-1-Math.ceil(lead); pedirAte=tPed<=fimIdx+1?'agora':MES[tPed%12]+'/'+String(Math.floor(tPed/12)).slice(2); }
+      ano={demanda:demandaAno, antes:soma(antes), comprar, valor:comprar*(custo||preco), acabaEm:acaba>=0?MES[rotulos.at(acaba)[1]-1]+'/'+String(rotulos.at(acaba)[0]).slice(2):null, pedirAte, porModelo:!!modAno[o.modelo]};
+    }
     return {...o, linha:p.Linha||'Transacional', descricao:p.Descricao||o.descricao, giro, lead, preco, custo, cobertura, demanda, metaQtd, necessidade, sugestao, status, dsv,
-      valorSugestao:sugestao*(custo||preco), valorDisp:o.disp*preco};
+      valorSugestao:sugestao*(custo||preco), valorDisp:o.disp*preco, ano};
   }).filter(Boolean).sort((a,b)=>(ST_ORDEM[a.status]-ST_ORDEM[b.status])||b.giro-a.giro);
   // transferências: filial com sobra → filial que vende e está sem estoque
   const transf=[];
@@ -969,7 +999,11 @@ function analiseEstoque(){
     atendivelValor:soma(modelos.filter(x=>x.linha!=='Industrial'),x=>Math.min(x.disp,x.demanda)*x.preco),
     paradoValor:soma(modelos.filter(x=>x.status==='Sem giro'||x.status==='Excesso'),x=>Math.max(0,x.disp-x.giro*P.exc)*x.preco)};
   tot.coberturaDemanda=tot.demandaValor?tot.atendivelValor/tot.demandaValor:1;
-  return {posicao:est.posicao, historico:est.historico||[], P, fator, temMeta, metaH, ritmo, mesesH, modelos, transf, tot};
+  const comAno=modelos.filter(x=>x.ano);
+  const planoAno={ano:anoM, temMeta:temMetaAno||temMetaModAno, metaValor:metaAnoValor, porModelo:temMetaModAno, fatorAno, mesesAntes,
+    demandaUn:soma(comAno,x=>x.ano.demanda), comprarUn:soma(comAno,x=>x.ano.comprar), comprarValor:soma(comAno,x=>x.ano.valor),
+    dispUn:soma(comAno,x=>x.disp), modelosComprar:comAno.filter(x=>x.ano.comprar>0).length, modelosSemCompra:comAno.filter(x=>x.ano.comprar===0).length};
+  return {posicao:est.posicao, historico:est.historico||[], P, fator, temMeta, metaH, ritmo, mesesH, modelos, transf, tot, planoAno};
 }
 
 function renderEstoque(){
@@ -990,7 +1024,9 @@ function renderEstoque(){
     kpiHTML('Estoque × demanda '+P.hor+'m',pct(a.tot.coberturaDemanda,0),'precisa vender ~'+num(Math.round(a.tot.demandaUn))+' un ('+brlC(a.tot.demandaValor)+')','<div class="bar"><i style="width:'+Math.min(100,a.tot.coberturaDemanda*100)+'%;background:'+(a.tot.coberturaDemanda>=0.95?C('good'):C('s4'))+'"></i></div>')+
     kpiHTML('Ruptura • risco','<span style="color:var(--bad)">'+rup.length+'</span> • <span style="color:var(--warn)">'+ris.length+'</span>','modelos que vendem e vão faltar')+
     kpiHTML('Excesso • sem giro',exc.length+' • '+sem.length,'~'+brlC(a.tot.paradoValor)+' acima do necessário')+
-    kpiHTML('Sugestão de compra',num(a.tot.sugestao)+' un',brlC(a.tot.valorSugestao)+(soma(a.modelos,x=>x.custo)?' (custo/preço)':' a preço de venda'));
+    kpiHTML('Comprar agora ('+P.hor+'m)',num(a.tot.sugestao)+' un',brlC(a.tot.valorSugestao)+(soma(a.modelos,x=>x.custo)?' (custo/preço)':' a preço de venda'))+
+    (a.planoAno.temMeta ? kpiHTML('Metas '+a.planoAno.ano+' × estoque',num(a.planoAno.comprarUn)+' un a comprar','meta pede ~'+num(Math.round(a.planoAno.demandaUn))+' un no ano • há '+num(a.planoAno.dispUn)+' • '+brlC(a.planoAno.comprarValor))
+      : kpiHTML('Metas '+a.planoAno.ano+' × estoque','—','<a href="#" onclick="ir(\'metas\');return false">Cadastre as metas de '+a.planoAno.ano+'</a> para ver o que comprar no ano'));
 
   // gráfico
   const top=a.modelos.filter(x=>x.demanda>0||x.disp>0).sort((x,y)=>(y.demanda+y.disp)-(x.demanda+x.disp)).slice(0,15);
@@ -1004,8 +1040,19 @@ function renderEstoque(){
   // tabela
   const fs=$('eStatus').value; const lista=a.modelos.filter(x=>!fs||x.status===fs); S.ultEstoque=lista;
   const loc=x=>Object.entries(x.porLocal).map(([k,v])=>k.replace(/^EQ_/,'').toLowerCase()+': '+v).join(', ');
-  $('tblEst').innerHTML=lista.length?'<table class="t"><tr><th>Modelo</th><th>Linha</th><th class="c">Status</th><th class="n">Vendidos ('+P.base+'m)</th><th class="n">Giro/mês</th><th class="n">Disponível</th><th class="n">Outros locais</th><th class="n">Cobertura</th><th class="n">Demanda '+P.hor+'m</th><th class="n">Comprar</th><th class="n">Preço médio</th><th class="n">Valor compra</th><th class="c">Última venda</th></tr>'+
-    lista.map(x=>'<tr><td><a href="#" onclick="verEquipamento(\''+esc(x.modelo).replace(/'/g,"\\'")+'\');return false" title="'+esc(x.descricao)+'"><b>'+esc(x.modelo)+'</b></a></td><td>'+esc(x.linha)+'</td><td class="c">'+stTag(x.status)+'</td><td class="n">'+num(x.qBase)+'</td><td class="n">'+x.giro.toFixed(2).replace('.',',')+'</td><td class="n"><b>'+num(x.disp)+'</b></td><td class="n" title="'+esc(loc(x))+'">'+(x.outros?num(x.outros):'·')+'</td><td class="n">'+(isFinite(x.cobertura)?x.cobertura.toFixed(1).replace('.',',')+' m':'∞')+'</td><td class="n">'+x.demanda.toFixed(1).replace('.',',')+(x.metaQtd!=null?' <span class="tag neu" title="meta em unidades">meta</span>':'')+'</td><td class="n">'+(x.sugestao?'<b style="color:var(--brand-2)">'+x.sugestao+'</b>':'·')+'</td><td class="n">'+brl(x.preco)+'</td><td class="n">'+(x.valorSugestao?brlC(x.valorSugestao):'·')+'</td><td class="c">'+dtbr(x.ult)+'</td></tr>').join('')+'</table>':'<div class="empty">Nenhum modelo neste filtro.</div>';
+  $('tblEst').innerHTML=lista.length?'<table class="t"><tr><th>Modelo</th><th>Linha</th><th class="c">Status</th><th class="n">Vendidos ('+P.base+'m)</th><th class="n">Giro/mês</th><th class="n">Disponível</th><th class="n">Outros locais</th><th class="n">Cobertura</th><th class="n">Demanda '+P.hor+'m</th><th class="n">Comprar agora</th><th class="n">Valor compra</th>'+(a.planoAno.temMeta?'<th class="n">Meta '+a.planoAno.ano+' (un)</th><th class="n">Comprar até dez/'+String(a.planoAno.ano).slice(2)+'</th><th class="c">Acaba em</th><th class="c">Pedir até</th>':'')+'<th class="n">Preço médio</th><th class="c">Última venda</th></tr>'+
+    lista.map(x=>'<tr><td><a href="#" onclick="verEquipamento(\''+esc(x.modelo).replace(/'/g,"\\'")+'\');return false" title="'+esc(x.descricao)+'"><b>'+esc(x.modelo)+'</b></a></td><td>'+esc(x.linha)+'</td><td class="c">'+stTag(x.status)+'</td><td class="n">'+num(x.qBase)+'</td><td class="n">'+x.giro.toFixed(2).replace('.',',')+'</td><td class="n"><b>'+num(x.disp)+'</b></td><td class="n" title="'+esc(loc(x))+'">'+(x.outros?num(x.outros):'·')+'</td><td class="n">'+(isFinite(x.cobertura)?x.cobertura.toFixed(1).replace('.',',')+' m':'∞')+'</td><td class="n">'+x.demanda.toFixed(1).replace('.',',')+(x.metaQtd!=null?' <span class="tag neu" title="meta em unidades">meta</span>':'')+'</td><td class="n">'+(x.sugestao?'<b style="color:var(--brand-2)">'+x.sugestao+'</b>':'·')+'</td><td class="n">'+(x.valorSugestao?brlC(x.valorSugestao):'·')+'</td>'+(a.planoAno.temMeta?colAno(x):'')+'<td class="n">'+brl(x.preco)+'</td><td class="c">'+dtbr(x.ult)+'</td></tr>').join('')+'</table>':'<div class="empty">Nenhum modelo neste filtro.</div>';
+
+  // matriz modelo × unidade
+  const unis=[...new Set(a.modelos.flatMap(x=>Object.keys(x.porUni)))];
+  const totU={}; unis.forEach(u=>totU[u]=soma(a.modelos,x=>(x.porUni[u]||{}).disp||0)); unis.sort((x,y)=>totU[y]-totU[x]);
+  const linhasM=a.modelos.filter(x=>x.disp||x.outros||x.qBase).sort((x,y)=>(y.disp+y.outros)-(x.disp+x.outros)||y.giro-x.giro); S.ultMatriz={unis,linhas:linhasM};
+  $('tblEstMatriz').innerHTML=linhasM.length?'<table class="t"><tr><th>Modelo</th>'+unis.map(u=>'<th class="n">'+esc(u)+'</th>').join('')+'<th class="n">Total</th></tr>'+
+    linhasM.map(x=>'<tr><td><a href="#" onclick="verEquipamento(\''+esc(x.modelo).replace(/'/g,"\\'")+'\');return false"><b>'+esc(x.modelo)+'</b></a> <span class="muted small">'+esc(x.linha==='Industrial'?'ind.':'')+'</span></td>'+
+      unis.map(u=>{ const o=x.porUni[u]||{disp:0,outros:0,q:0}; const falta=o.q>0&&o.disp<=0&&x.linha!=='Industrial';
+        return '<td class="n" style="'+(falta?'background:var(--bad-bg)':'')+'" title="'+esc(u)+': '+o.disp+' disponível, '+o.outros+' em outros locais, '+o.q+' vendida(s) em '+P.base+' meses">'+(o.disp?'<b>'+o.disp+'</b>':(falta?'<b style="color:var(--bad)">0</b>':'<span class="muted">·</span>'))+(o.outros?' <span class="muted small">+'+o.outros+'</span>':'')+'</td>'; }).join('')+
+      '<td class="n"><b>'+x.disp+'</b>'+(x.outros?' <span class="muted small">+'+x.outros+'</span>':'')+'</td></tr>').join('')+
+    '<tr style="background:var(--surface-2)"><td><b>Total</b></td>'+unis.map(u=>'<td class="n"><b>'+totU[u]+'</b></td>').join('')+'<td class="n"><b>'+a.tot.disp+'</b></td></tr></table>':'<div class="empty">Sem estoque neste filtro.</div>';
 
   // por filial
   const pu={}; a.modelos.forEach(x=>Object.entries(x.porUni).forEach(([u,o])=>{ const t=pu[u]=pu[u]||{disp:0,outros:0,q:0,rup:0,mods:0}; t.disp+=o.disp; t.outros+=o.outros; t.q+=o.q; if(o.q>0&&o.disp<=0&&x.linha!=='Industrial') t.rup++; if(o.disp>0) t.mods++; }));
@@ -1019,6 +1066,12 @@ function renderEstoque(){
   const ins=[];
   if(a.temMeta) ins.push({t:a.tot.coberturaDemanda>=0.95?'pos':'alerta',ic:'🎯',h:'Para a meta de '+brlC(a.metaH)+' em '+P.hor+' meses: ~'+num(Math.round(a.tot.demandaUn))+' equipamentos',x:'No mix atual. O estoque disponível atende '+pct(a.tot.coberturaDemanda,0)+' dessa demanda'+(a.tot.coberturaDemanda<0.95?'; o restante depende de compra ou de vendas sob encomenda.':'.')});
   else ins.push({t:'info',ic:'🎯',h:'Demanda dos próximos '+P.hor+' meses: ~'+num(Math.round(a.tot.demandaUn))+' equipamentos ('+brlC(a.tot.demandaValor)+')',x:'Pelo ritmo atual. O estoque disponível atende '+pct(a.tot.coberturaDemanda,0)+'. Cadastre metas (Geral, Linha ou Modelo) para ajustar a demanda à meta.'});
+  const pa=a.planoAno;
+  if(pa.temMeta){ const urg=a.modelos.filter(x=>x.ano&&x.ano.comprar>0).sort((x,y)=>(x.ano.pedirAte==='agora'?0:1)-(y.ano.pedirAte==='agora'?0:1)||y.ano.valor-x.ano.valor);
+    ins.push({t:pa.comprarUn?'alerta':'pos',ic:'📅',h:'Metas de '+pa.ano+': comprar ~'+num(pa.comprarUn)+' un ao longo do ano ('+brlC(pa.comprarValor)+')',
+      x:'As metas pedem ~'+num(Math.round(pa.demandaUn))+' equipamentos em '+pa.ano+(pa.mesesAntes.length?' (mais o consumo de '+pa.mesesAntes.map(([y,m])=>MES[m-1]).join(', ')+' antes do ano começar)':'')+'; há '+num(pa.dispUn)+' disponíveis. '+
+        (urg.length?'Primeiros pedidos: '+urg.slice(0,4).map(x=>x.modelo+' ('+x.ano.comprar+' un, pedir '+(x.ano.pedirAte==='agora'?'agora':'até '+x.ano.pedirAte)+')').join(', ')+'.':'O estoque atual cobre a meta do ano.')+' '+pa.modelosSemCompra+' modelo(s) não precisam de compra.'}); }
+  else ins.push({t:'info',ic:'📅',h:'Sem metas de '+pa.ano+' cadastradas',x:'Em Metas & projeção, gere e salve as metas de '+pa.ano+' (Geral, Linha ou Modelo em unidades). O painel calcula, modelo a modelo, se precisa comprar, quanto e até quando pedir.'});
   if(rup.length) ins.push({t:'neg',ic:'🚨',h:rup.length+' modelo(s) em ruptura',x:rup.slice(0,6).map(x=>x.modelo+' ('+x.giro.toFixed(1).replace('.',',')+'/mês)').join(', ')+'. Cada mês sem estoque deixa de vender ~'+brlC(soma(rup,x=>x.giro*x.preco))+'.'});
   if(ris.length) ins.push({t:'alerta',ic:'⏳',h:ris.length+' modelo(s) acabam antes da reposição chegar',x:ris.map(x=>x.modelo+' ('+x.cobertura.toFixed(1).replace('.',',')+' m de estoque, reposição '+Math.round(x.lead*30)+' d)').join(', ')+'.'});
   const comp=a.modelos.filter(x=>x.sugestao>0).sort((x,y)=>y.valorSugestao-x.valorSugestao);
@@ -1030,6 +1083,12 @@ function renderEstoque(){
   if(esp.length||enc.length) ins.push({t:'info',ic:'📋',h:(esp.length+enc.length)+' modelo(s) sem compra sugerida por serem sob pedido',x:(enc.length?'Industrial (representação): '+enc.map(x=>x.modelo).join(', ')+'. ':'')+(esp.length?'Venda esporádica (1 no período): '+esp.map(x=>x.modelo).join(', ')+'.':'')});
   if((a.historico||[]).length>1){ const h=a.historico, u=h[h.length-1], p=h[h.length-2]; ins.push({t:u.unidades<=p.unidades?'info':'alerta',ic:'📈',h:'Estoque total: '+num(u.unidades)+' un (era '+num(p.unidades)+' em '+dtbr(p.data)+')',x:'Variação de '+(u.unidades-p.unidades>=0?'+':'')+num(u.unidades-p.unidades)+' unidades entre as duas últimas posições.'}); }
   $('estIns').innerHTML=ins.map(i=>'<div class="it '+i.t+'"><div class="ic">'+i.ic+'</div><div><b>'+i.h+'</b><span>'+i.x+'</span></div></div>').join('');
+}
+
+function colAno(x){
+  if(!x.ano) return '<td class="n muted" colspan="4">'+(x.linha==='Industrial'?'sob encomenda':'sem meta')+'</td>';
+  const p=x.ano.pedirAte;
+  return '<td class="n">'+x.ano.demanda.toFixed(0)+(x.ano.porModelo?' <span class="tag neu">modelo</span>':'')+'</td><td class="n">'+(x.ano.comprar?'<b style="color:var(--brand-2)">'+x.ano.comprar+'</b>':'<span class="tag good">não precisa</span>')+'</td><td class="c">'+(x.ano.acabaEm||'—')+'</td><td class="c">'+(p?(p==='agora'?'<span class="tag bad">agora</span>':'<span class="tag warn">'+p+'</span>'):'·')+'</td>';
 }
 
 /* ---------- análise individual do equipamento */
@@ -1314,7 +1373,8 @@ async function reinstalarGatilho(){ try{ await api('instalarGatilhos'); toast('G
 function exportarCSV(qual){
   let cab, linhas;
   if(qual==='ranking'){ cab=['Vendedor','Gestor','Unidade','Faturamento','% total','NFs','Ticket','Clientes','Meta','Atingimento','Ultima venda','Dias sem venda']; linhas=(S.ultRanking||[]).map(r=>[r.n,r.ges,r.uni,r.v.toFixed(2),(r.sh*100).toFixed(1),r.nf,r.tk.toFixed(2),r.cli,r.meta??'',r.at!=null?(r.at*100).toFixed(1):'',r.ult,r.dias>=999?'':r.dias]); }
-  else if(qual==='estoque'){ cab=['Modelo','Descricao','Linha','Status','Giro mes','Vendidos base','Disponivel','Outros locais','Cobertura meses','Demanda horizonte','Sugestao compra','Preco medio','Valor sugestao','Ultima venda']; linhas=(S.ultEstoque||[]).map(x=>[x.modelo,x.descricao,x.linha,x.status,x.giro.toFixed(2),x.qBase,x.disp,x.outros,isFinite(x.cobertura)?x.cobertura.toFixed(1):'',x.demanda.toFixed(1),x.sugestao,x.preco.toFixed(2),x.valorSugestao.toFixed(2),x.ult]); }
+  else if(qual==='estoqueuni'){ const M=S.ultMatriz||{unis:[],linhas:[]}; cab=['Modelo','Linha'].concat(M.unis.flatMap(u=>[u+' disponivel',u+' outros'])).concat(['Total disponivel','Total outros']); linhas=M.linhas.map(x=>[x.modelo,x.linha].concat(M.unis.flatMap(u=>[(x.porUni[u]||{}).disp||0,(x.porUni[u]||{}).outros||0])).concat([x.disp,x.outros])); }
+  else if(qual==='estoque'){ cab=['Modelo','Descricao','Linha','Status','Giro mes','Vendidos base','Disponivel','Outros locais','Cobertura meses','Demanda horizonte','Comprar agora','Preco medio','Valor compra agora','Meta ano (un)','Comprar ate fim do ano','Acaba em','Pedir ate','Ultima venda']; linhas=(S.ultEstoque||[]).map(x=>[x.modelo,x.descricao,x.linha,x.status,x.giro.toFixed(2),x.qBase,x.disp,x.outros,isFinite(x.cobertura)?x.cobertura.toFixed(1):'',x.demanda.toFixed(1),x.sugestao,x.preco.toFixed(2),x.valorSugestao.toFixed(2),x.ano?x.ano.demanda.toFixed(1):'',x.ano?x.ano.comprar:'',x.ano?x.ano.acabaEm||'':'',x.ano?x.ano.pedirAte||'':'',x.ult]); }
   else { cab=['Cliente','UF','Faturamento','NFs','Equipamentos','Ultima compra','Vendedores','Tipo']; linhas=(S.ultClientes||[]).map(c=>[c.n,c.uf,c.v.toFixed(2),c.nf,c.q,c.ult,c.vend,c.novo?'novo':'recorrente']); }
   const fmt=x=>{ const t=String(x??''); return '"'+(/^-?\d+\.\d+$/.test(t)?t.replace('.',','):t).replace(/"/g,'""')+'"'; };
   const csv='\uFEFF'+[cab].concat(linhas).map(l=>l.map(fmt).join(';')).join('\n');

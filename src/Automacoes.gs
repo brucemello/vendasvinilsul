@@ -554,9 +554,9 @@ function analiseEstoque_(ctx, horizonte) {
   });
   // fator da meta: meta dos próximos H meses ÷ ritmo atual de faturamento (equipamentos)
   const ritmo = eq.filter(v => meses.indexOf(ym(v)) >= 0).reduce((s, v) => s + v[9], 0) / N;
-  let metaH = 0; const ini = new Date(cy, cm - (completo ? 0 : 1), 1);
-  for (let i = 0; i < H; i++) { const d = new Date(ini.getFullYear(), ini.getMonth() + i, 1); metaH += metaDe_(ctx, d.getFullYear(), d.getMonth() + 1, 'Geral'); }
-  const fator = metaH && ritmo ? metaH / (ritmo * H) : 1;
+  let metaH = 0, nMeta = 0; const ini = new Date(cy, cm - (completo ? 0 : 1), 1);
+  for (let i = 0; i < H; i++) { const d = new Date(ini.getFullYear(), ini.getMonth() + i, 1); const x = metaDe_(ctx, d.getFullYear(), d.getMonth() + 1, 'Geral'); if (x) { metaH += x; nMeta++; } }
+  const fator = metaH && ritmo ? metaH / (ritmo * nMeta) : 1;
   const linhas = Object.keys(m).map(k => {
     const o = m[k], p = prods[k] || {};
     if (p.Ativo !== undefined && p.Ativo !== '' && !isTrue_(p.Ativo)) return null;
