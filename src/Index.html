@@ -202,7 +202,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
   <main>
     <div class="top">
       <div><h1 id="pageTitle">Visão geral</h1><div class="sub" id="pageSub"></div></div>
-      <div class="row"><span class="chip" id="chipCorte">—</span><button class="btn sm" onclick="abrirGlossario()" title="O que significa cada termo e número">📖 Glossário</button><button class="btn sm" onclick="iniciarTour(true)" title="Tour guiado pelas telas">❓ Tour</button><button class="btn sm" onclick="recarregar()">↻ Atualizar</button></div>
+      <div class="row"><span class="chip" id="chipCorte">—</span><button class="btn sm" id="btnTelaCheia" onclick="telaCheia()" title="Abrir o painel numa aba, ocupando a tela toda">⤢ Tela cheia</button><button class="btn sm" onclick="abrirGlossario()" title="O que significa cada termo e número">📖 Glossário</button><button class="btn sm" onclick="iniciarTour(true)" title="Tour guiado pelas telas">❓ Tour</button><button class="btn sm" onclick="recarregar()">↻ Atualizar</button></div>
     </div>
 
     <div class="filters" id="filters">
@@ -402,7 +402,8 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
           <label>E-mail da gestora<input type="email" id="cEMAIL_GESTORA"></label>
           <label>Alerta "sem venda" (dias)<input type="number" id="cDIAS_ALERTA_SEM_VENDA"></label>
           <label>Crescimento padrão das metas (%)<input type="number" id="cCRESCIMENTO_PADRAO"></label>
-          <label>Link do painel (Web App)<input type="url" id="cURL_PAINEL" placeholder="https://script.google.com/..."></label>
+          <label>Link do painel (Web App ou link /dev)<input type="url" id="cURL_PAINEL" placeholder="https://script.google.com/..."></label>
+          <label>Abrir o painel ao abrir a planilha<select id="cABRIR_PAINEL_AUTOMATICO"><option value="S">Sim</option><option value="N">Não</option></select></label>
         </div>
         <div class="row mt"><button class="btn pri" onclick="salvarConfigGeral()">💾 Salvar</button></div></div>
       <div class="card mt"><h3>Estoque e compras</h3><div class="hint">Padrões da página Estoque & compras e da automação de estoque</div>
@@ -1405,8 +1406,8 @@ async function salvarCad(t){
 async function sincronizar(){ loading(true,'Sincronizando…'); try{ const r=await api('sincronizarEquipe'); S.boot.gestores=r.gestores; S.boot.vendedores=r.vendedores; S.cad.ges=r.gestores.map(x=>({...x})); S.cad.ven=r.vendedores.map(x=>({...x})); renderCadastros(); toast(r.vendedoresNovos+' vendedor(es) e '+r.gestoresNovos+' gestor(es) adicionados'); }catch(e){erro(e);} loading(false); }
 
 /* ---------- CONFIG */
-const CFG_CAMPOS=['EMPRESA','NOME_GESTORA','EMAIL_GESTORA','DIAS_ALERTA_SEM_VENDA','CRESCIMENTO_PADRAO','URL_PAINEL','GEMINI_MODELO','ESTOQUE_LOCAIS_DISPONIVEIS','ESTOQUE_BASE_MESES','ESTOQUE_HORIZONTE_MESES','ESTOQUE_SEGURANCA_MESES','ESTOQUE_EXCESSO_MESES','LEAD_TIME_PADRAO'];
-function preencherConfig(){ const c=S.boot.config; CFG_CAMPOS.forEach(k=>{ if($('c'+k)) $('c'+k).value=c[k]??''; }); $('keyStatus').innerHTML=c.geminiConfigurado?'<span class="tag good">✔ configurada</span>':'<span class="tag warn">não configurada</span>'; }
+const CFG_CAMPOS=['EMPRESA','NOME_GESTORA','EMAIL_GESTORA','DIAS_ALERTA_SEM_VENDA','CRESCIMENTO_PADRAO','URL_PAINEL','ABRIR_PAINEL_AUTOMATICO','GEMINI_MODELO','ESTOQUE_LOCAIS_DISPONIVEIS','ESTOQUE_BASE_MESES','ESTOQUE_HORIZONTE_MESES','ESTOQUE_SEGURANCA_MESES','ESTOQUE_EXCESSO_MESES','LEAD_TIME_PADRAO'];
+function preencherConfig(){ const c=S.boot.config; CFG_CAMPOS.forEach(k=>{ if($('c'+k)) $('c'+k).value=c[k]??''; }); if($('cABRIR_PAINEL_AUTOMATICO')&&!c.ABRIR_PAINEL_AUTOMATICO) $('cABRIR_PAINEL_AUTOMATICO').value='S'; $('keyStatus').innerHTML=c.geminiConfigurado?'<span class="tag good">✔ configurada</span>':'<span class="tag warn">não configurada</span>'; }
 async function salvarConfigGeral(){ const o={}; CFG_CAMPOS.filter(k=>k!=='GEMINI_MODELO').forEach(k=>o[k]=$('c'+k).value.trim()); S.paramsEst=null; loading(true,'Salvando…'); try{ S.boot.config=await api('salvarConfig',o); preencherConfig(); $('brandName').textContent=S.boot.config.EMPRESA; toast('Configurações salvas ✔'); }catch(e){erro(e);} loading(false); }
 async function salvarGemini(){ const o={GEMINI_MODELO:$('cGEMINI_MODELO').value.trim()||'gemini-3.6-flash'}; if($('cKey').value.trim()) o.GEMINI_API_KEY=$('cKey').value.trim(); loading(true,'Salvando…'); try{ S.boot.config=await api('salvarConfig',o); $('cKey').value=''; preencherConfig(); toast('Gemini configurado ✔'); }catch(e){erro(e);} loading(false); }
 async function removerKey(){ if(!confirm('Remover a chave do Gemini?')) return; try{ S.boot.config=await api('salvarConfig',{REMOVER_GEMINI_KEY:true}); preencherConfig(); toast('Chave removida'); }catch(e){erro(e);} }
@@ -1513,6 +1514,20 @@ function marcarInfos(){
   document.querySelectorAll('.card h3').forEach(h=>{ if(h.querySelector('.info')||h.closest('.modal')) return; if(!achaExplica(h.textContent)) return;
     const s=document.createElement('span'); s.className='info'; s.textContent='ⓘ'; s.title='Entenda este gráfico'; s.onclick=ev=>{ ev.stopPropagation(); explicar(h.firstChild.textContent); }; h.appendChild(s); });
 }
+
+/* ---------- TAMANHO DA JANELA */
+// Dentro da planilha o painel abre numa janela (diálogo): ajusta para quase a tela toda de quem abriu.
+function ajustarJanela(){
+  try{ if(!(temGAS && google.script.host && google.script.host.setWidth)) return;
+    const w=Math.max(900,Math.round((window.screen.availWidth||1600)*0.96)), h=Math.max(600,Math.round((window.screen.availHeight||950)*0.86));
+    google.script.host.setWidth(w); google.script.host.setHeight(h); }catch(e){}
+}
+function telaCheia(){
+  const url=(S.boot&&S.boot.config.URL_PAINEL)||'';
+  if(!url) return toast('Cadastre o link do painel em Configurações › Link do painel (o link /dev ou do Web App) para abrir em tela cheia.',true);
+  window.open(url,'_blank');
+}
+ajustarJanela();
 
 /* ---------- TOUR GUIADO */
 // Cada passo: página (opcional), alvo (seletor CSS; vazio = centralizado), título e texto.

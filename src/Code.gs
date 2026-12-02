@@ -39,6 +39,7 @@ const CFG_DEFAULT = [
   ['DIAS_ALERTA_SEM_VENDA', '45', 'Dias sem venda para marcar o vendedor em alerta no painel'],
   ['CRESCIMENTO_PADRAO', '15', '% de crescimento sugerido no planejamento de metas'],
   ['URL_PAINEL', '', 'Link do painel (Web App) para incluir nos e-mails'],
+  ['ABRIR_PAINEL_AUTOMATICO', 'S', 'Abre o painel sozinho ao abrir a planilha (S/N)'],
   ['ESTOQUE_LOCAIS_DISPONIVEIS', 'ESTOQUE', 'Locais do estoque que contam como disponíveis para venda (separe por ;)'],
   ['ESTOQUE_BASE_MESES', '6', 'Meses fechados usados para calcular o giro médio'],
   ['ESTOQUE_HORIZONTE_MESES', '3', 'Horizonte (meses) da necessidade de compra'],
@@ -52,6 +53,7 @@ const CFG_DEFAULT = [
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('📊 Painel de Vendas')
     .addItem('Abrir painel', 'abrirPainel')
+    .addItem('Abrir em tela cheia (nova aba)', 'abrirTelaCheia')
     .addSeparator()
     .addItem('Configuração inicial (criar abas)', 'setup')
     .addItem('Instalar / atualizar gatilhos', 'instalarGatilhos')
@@ -60,8 +62,36 @@ function onOpen() {
 }
 
 function abrirPainel() {
-  const html = HtmlService.createHtmlOutputFromFile('Index').setWidth(1600).setHeight(950);
+  // abre grande; o próprio painel se ajusta ao tamanho da tela de quem abriu (google.script.host.setWidth/setHeight)
+  const html = HtmlService.createHtmlOutputFromFile('Index').setWidth(1800).setHeight(1000);
   SpreadsheetApp.getUi().showModalDialog(html, APP.nome);
+}
+
+/** Gatilho instalável de abertura da planilha: abre o painel sozinho (Configurações › Abrir painel ao abrir a planilha). */
+function abrirPainelAoAbrir() {
+  if (String(cfg_('ABRIR_PAINEL_AUTOMATICO') || 'S').toUpperCase().charAt(0) === 'N') return;
+  try { abrirPainel(); } catch (e) { console.log('Painel não abriu automaticamente: ' + e.message); }
+}
+
+/** Abre o link do painel (Web App) numa aba do navegador, em tela cheia. */
+function abrirTelaCheia() {
+  const url = cfg_('URL_PAINEL');
+  if (!url) {
+    SpreadsheetApp.getUi().alert('Cadastre o link do painel em Configurações › Link do painel (Web App ou link /dev) para abrir em tela cheia.');
+    return;
+  }
+  const html = HtmlService.createHtmlOutput('<script>window.open(' + JSON.stringify(url) + ',"_blank");google.script.host.close();</script>' +
+    '<p style="font:14px Arial">Se a aba não abriu, <a href="' + url.replace(/"/g, '&quot;') + '" target="_blank">clique aqui</a>.</p>').setWidth(360).setHeight(90);
+  SpreadsheetApp.getUi().showModalDialog(html, 'Abrindo o painel…');
+}
+
+/** Garante o gatilho de abertura automática (um só por planilha, de quem instalou primeiro). */
+function garantirGatilhoAbertura_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('GATILHO_ABERTURA')) return;
+  const meus = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'abrirPainelAoAbrir');
+  if (!meus.length) ScriptApp.newTrigger('abrirPainelAoAbrir').forSpreadsheet(ss_()).onOpen().create();
+  props.setProperty('GATILHO_ABERTURA', Session.getEffectiveUser().getEmail() || 'sim');
 }
 
 function doGet() {
@@ -98,6 +128,9 @@ function instalarGatilhos() {
     .filter(t => t.getHandlerFunction() === 'runAutomations')
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('runAutomations').timeBased().everyHours(1).create();
+  PropertiesService.getScriptProperties().deleteProperty('GATILHO_ABERTURA');
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'abrirPainelAoAbrir').forEach(t => ScriptApp.deleteTrigger(t));
+  garantirGatilhoAbertura_();
   return true;
 }
 
@@ -182,6 +215,7 @@ function norm_(s) {
 
 /** Carrega tudo o que o painel precisa em uma única chamada. */
 function getBootstrap() {
+  try { garantirGatilhoAbertura_(); } catch (e) { /* sem permissão de gatilho para este usuário */ }
   // versões novas trazem automações novas: inclui as que faltam sem mexer nas existentes
   const auts = readTable_(SH.AUT);
   if (auts.length) {
