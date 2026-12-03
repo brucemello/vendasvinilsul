@@ -679,6 +679,14 @@ function shareUnidade(linha, unidades, uni){
   return tot?u/tot:1/unidades.length;
 }
 /** meta do mês pelas metas por filial (null se o ano não tem esse cadastro ou o filtro não se aplica) */
+/** linhas de meta para gráficos: amarela = transacional, rosa = industrial (sem meta por linha: meta total em laranja) */
+function linhasMeta(ano, meses, f, raio){
+  const mT=meses.map(m=>f.lin&&f.lin!=='Transacional'?null:metaMes(ano,m,{...f,lin:'Transacional'}));
+  const mI=meses.map(m=>f.lin&&f.lin!=='Industrial'?null:metaMes(ano,m,{...f,lin:'Industrial'}));
+  const ln=(label,data,cor)=>({type:'line',label,data,stack:'meta_'+label,borderColor:cor,backgroundColor:cor,borderWidth:2.5,pointRadius:raio||4,pointBackgroundColor:'#fff',pointBorderWidth:2,spanGaps:true,order:0});
+  const out=[]; if(mT.some(x=>x!=null)) out.push(ln('Meta transacional',mT,'#e6b800')); if(mI.some(x=>x!=null)) out.push(ln('Meta industrial',mI,'#e07ad8'));
+  return out.length?out:[ln('Meta',meses.map(m=>metaMes(ano,m,f)),C('s2'))];
+}
 function metaFilialMes(ano, mes, f){
   const mf=(S.boot.metasFilial||[]).filter(r=>+r.Ano===ano); if(!mf.length || f.ges || f.vend) return undefined;
   if(f.uf || f.prod || (f.cat && f.cat!=='Equipamento')) return null;
@@ -1006,9 +1014,11 @@ function renderMetas(){
       sc('Realista',proj.realista,'ritmo '+brlC(proj.media3)+'/mês (últ. 3 meses)',C('s3'))+
       sc('Otimista',proj.otimista,'ritmo '+brlC(Math.max(proj.melhorTri,proj.media3,proj.mediaAno))+'/mês (melhor trimestre)',C('s7'));
     const lbl=MES; const real=proj.porMes.slice(1).map((v,i)=>i+1<=c.m?v:null); const pr=proj.mensalRealista.slice(1).map((v,i)=>i+1>proj.fech?v:null);
-    const meta=[...Array(12)].map((_,i)=>metaMes(proj.ano,i+1));
-    chart('chProj',{type:'bar',data:{labels:lbl,datasets:[{label:'Realizado',data:real,backgroundColor:C('s1'),borderRadius:4,borderSkipped:'start',maxBarThickness:40,stack:'x'},{label:'Projeção (realista)',data:pr,backgroundColor:'rgba(0,184,148,.35)',borderColor:C('s3'),borderWidth:1.5,borderDash:[4,3],borderRadius:4,borderSkipped:'start',maxBarThickness:40,stack:'y'},{type:'line',label:'Meta',data:meta,borderColor:C('s2'),backgroundColor:C('s2'),borderWidth:2,pointRadius:3,spanGaps:true}]},
-      options:{maintainAspectRatio:false,plugins:{legend:{display:true,position:'top',align:'end',labels:{boxWidth:10,boxHeight:10}},tooltip:{callbacks:{label:c=>c.parsed.y==null?null:' '+c.dataset.label+': '+brl(c.parsed.y)}}},scales:{y:eixoBRL,x:{stacked:true,grid:{display:false},border:{display:false}}}}});
+    // realizado separado por linha (mesmos filtros da tela), para comparar com cada meta
+    const vsP=filtrar({semMes:true,ano:proj.ano}); const realT=real.map((v,i)=>v==null?null:soma(vsP.filter(x=>x.m===i+1&&x.lin==='Transacional'),x=>x.v)); const realI=real.map((v,i)=>v==null?null:soma(vsP.filter(x=>x.m===i+1&&x.lin==='Industrial'),x=>x.v));
+    const metasL=linhasMeta(proj.ano,[1,2,3,4,5,6,7,8,9,10,11,12],S.f,3);
+    chart('chProj',{type:'bar',data:{labels:lbl,datasets:[{label:'Realizado transacional',data:realT,backgroundColor:C('s1'),borderRadius:0,maxBarThickness:40,stack:'x'},{label:'Realizado industrial',data:realI,backgroundColor:C('s3'),borderRadius:{topLeft:4,topRight:4},maxBarThickness:40,stack:'x'},{label:'Projeção (realista)',data:pr,backgroundColor:'rgba(0,184,148,.35)',borderColor:C('s3'),borderWidth:1.5,borderDash:[4,3],borderRadius:4,borderSkipped:'start',maxBarThickness:40,stack:'y'},...metasL]},
+      options:{maintainAspectRatio:false,plugins:{legend:{display:true,position:'top',align:'end',labels:{boxWidth:10,boxHeight:10}},tooltip:{callbacks:{label:c=>c.parsed.y==null?null:' '+c.dataset.label+': '+brl(c.parsed.y)}}},scales:{y:{...eixoBRL,stacked:true},x:{stacked:true,grid:{display:false},border:{display:false}}}}});
   }
   // defaults do planejador
   if(!$('mAno').value){ $('mAno').value=(c?c.y:new Date().getFullYear())+1; $('mCresc').value=S.boot.config.CRESCIMENTO_PADRAO||15; }
