@@ -327,8 +327,9 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
       </div>
       <div class="grid g-kpi mt" id="estKpis"></div>
       <div class="grid g-21 mt">
-        <div class="card"><h3>Estoque disponível × demanda no horizonte</h3><div class="hint">Top 15 modelos por demanda • clique para ver o equipamento</div>
-          <div class="legend"><span><i style="background:var(--s1)"></i>Disponível</span><span><i style="background:var(--s2)"></i>Demanda no horizonte</span></div>
+        <div class="card"><div class="card-h"><div><h3>Estoque disponível × demanda no horizonte × funil</h3><div class="hint">Top 15 modelos • demanda pelo giro e pelo funil (unidades × chance da fase) • clique para ver o funil do modelo</div></div>
+          <label class="small muted" style="display:flex;gap:6px;align-items:center;flex-direction:row">Funil<select id="eFunPer" onchange="renderEstoque()"></select></label></div>
+          <div class="legend"><span><i style="background:var(--s1)"></i>Disponível</span><span><i style="background:var(--s2)"></i>Demanda pelo giro (horizonte)</span><span><i style="background:var(--s7)"></i>Demanda pelo funil</span></div>
           <div class="chart-box xl"><canvas id="chEst"></canvas></div></div>
         <div class="card"><h3>Insights de estoque e compras</h3><div class="hint">Estoque × giro × meta</div><div class="ins" id="estIns"></div></div>
       </div>
@@ -1264,13 +1265,20 @@ function renderEstoque(){
       : kpiHTML('Metas '+a.planoAno.ano+' × estoque','—','<a href="#" onclick="ir(\'metas\');return false">Cadastre as metas de '+a.planoAno.ano+'</a> para ver o que comprar no ano'));
 
   // gráfico
-  const top=a.modelos.filter(x=>x.demanda>0||x.disp>0).sort((x,y)=>(y.demanda+y.disp)-(x.demanda+x.disp)).slice(0,15);
+  // período do funil no gráfico: janela da compra, todas as abertas, atrasadas ou um mês de fechamento
+  const sel=$('eFunPer'), selAnt=sel.value||'jan', hj=hojeISO(), mesesF=[]; for(let i=0;i<7;i++){ const d=new Date(+hj.slice(0,4),+hj.slice(5,7)-1+i,1); mesesF.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')); }
+  sel.innerHTML='<option value="jan">Janela da compra (até '+dtbr(a.fimJanela).slice(0,5)+')</option><option value="todas">Todas as abertas</option><option value="atras">Só atrasadas</option>'+mesesF.map(m=>'<option value="'+m+'">Fecha em '+mesNome(m)+'</option>').join('');
+  sel.value=[...sel.options].some(o=>o.value===selAnt)?selAnt:'jan'; sel.disabled=!a.temFunil;
+  const per=sel.value, noPer=r=>per==='todas'||(per==='jan'?(!r.fech||r.fech<=a.fimJanela):per==='atras'?(r.fech&&r.fech<hj):String(r.fech).startsWith(per));
+  a.modelos.forEach(x=>{ const ops=x.funil?x.funil.opps.filter(noPer):[]; x.funPer=soma(ops,r=>r.q*probFase(r.fase,r.st)); x.funPerQ=soma(ops,r=>r.q); x.funPerN=ops.length; });
+  const top=a.modelos.filter(x=>x.demanda>0||x.disp>0||x.funPer>0).sort((x,y)=>(Math.max(y.demanda,y.funPer)+y.disp)-(Math.max(x.demanda,x.funPer)+x.disp)).slice(0,15);
   const ch=chart('chEst',{type:'bar',data:{labels:top.map(x=>x.modelo),datasets:[
     {label:'Disponível',data:top.map(x=>x.disp),backgroundColor:C('s1'),borderRadius:4,borderSkipped:'start',maxBarThickness:18},
-    {label:'Demanda no horizonte',data:top.map(x=>+x.demanda.toFixed(1)),backgroundColor:C('s2'),borderRadius:4,borderSkipped:'start',maxBarThickness:18}]},
+    {label:'Demanda pelo giro',data:top.map(x=>+x.demanda.toFixed(1)),backgroundColor:C('s2'),borderRadius:4,borderSkipped:'start',maxBarThickness:18},
+    {label:'Demanda pelo funil',data:top.map(x=>+x.funPer.toFixed(1)),backgroundColor:C('s7'),borderRadius:4,borderSkipped:'start',maxBarThickness:18}]},
     options:{indexAxis:'y',maintainAspectRatio:false,interaction:{mode:'index',intersect:false},scales:{x:{grid:{color:'#eef1f6'},border:{display:false},ticks:{precision:0}},y:{grid:{display:false},border:{display:false},ticks:{autoSkip:false}}},
-      plugins:{tooltip:{callbacks:{label:c=>' '+c.dataset.label+': '+num(c.parsed.x)+' un',afterBody:its=>{ const x=top[its[0].dataIndex]; return 'Status: '+x.status+' • cobertura '+(isFinite(x.cobertura)?x.cobertura.toFixed(1).replace('.',',')+' meses':'—')+(x.sugestao?' • comprar '+x.sugestao:''); }}}},
-      onClick:(e,els)=>{ if(els.length) verEquipamento(top[els[0].index].modelo); }}});
+      plugins:{tooltip:{callbacks:{label:c=>' '+c.dataset.label+': '+num(c.parsed.x)+' un',afterBody:its=>{ const x=top[its[0].dataIndex]; return ['Status: '+x.status+' • cobertura '+(isFinite(x.cobertura)?x.cobertura.toFixed(1).replace('.',',')+' meses':'—')+(x.sugestao?' • comprar '+x.sugestao:''),'Funil no período: '+x.funPerN+' oportunidade(s), '+x.funPerQ+' un em aberto','Clique para ver e validar o funil']; }}}},
+      onClick:(e,els)=>{ if(els.length) verFunilModelo(top[els[0].index].modelo); }}});
 
   // tabela
   const fs=$('eStatus').value; const lista=a.modelos.filter(x=>!fs||x.status===fs); S.ultEstoque=lista;
