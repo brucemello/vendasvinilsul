@@ -2,12 +2,13 @@
  * Painel de Gestão de Vendas — Epson | Vinisul
  * Núcleo: estrutura da planilha, menu, web app e API de dados para o painel.
  */
-const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.0.0' };
+const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.1.0' };
 
 const SH = {
   BASE: 'Base_Vendas', IMP: 'Importacoes', GES: 'Gestores', VEN: 'Vendedores', MET: 'Metas',
   AUT: 'Automacoes', LOG: 'Log_Disparos', IA: 'Historico_IA', CFG: 'Config',
-  EST: 'Estoque', PROD: 'Produtos', UNI: 'Unidades', MF: 'Metas_Filial'
+  EST: 'Estoque', PROD: 'Produtos', UNI: 'Unidades', MF: 'Metas_Filial',
+  PIPE: 'Pipeline', FECH: 'Fechamento_Mes', ALIN: 'Alinhamento_Mes'
 };
 
 const HDR = {
@@ -24,10 +25,19 @@ const HDR = {
   Historico_IA: ['Data_Hora', 'Usuario', 'Pergunta', 'Resposta', 'Modelo'],
   Config: ['Chave', 'Valor', 'Descricao'],
   Estoque: ['Data_Posicao', 'Empresa', 'Unidade', 'Local', 'Localizacao', 'Codigo', 'Descricao', 'Modelo', 'Saldo', 'Importacao_ID'],
-  Produtos: ['Modelo', 'Descricao', 'Linha', 'Categoria', 'Custo_Unitario', 'Lead_Time_Dias', 'Estoque_Minimo', 'Ativo', 'Observacao'],
+  Produtos: ['Modelo', 'Descricao', 'Linha', 'Categoria', 'Custo_Unitario', 'Lead_Time_Dias', 'Estoque_Minimo', 'Ativo', 'Observacao', 'Familia'],
   Unidades: ['Codigo_Estoque', 'Cidade', 'Unidade_Venda', 'Observacao'],
   // metas por filial (regional) e trimestre, separadas por linha; Unidades = unidades de venda da regional (separadas por ;)
-  Metas_Filial: ['Ano', 'Linha', 'Regional', 'Unidades', 'T1', 'T2', 'T3', 'T4', 'Total', 'Atualizado_Em']
+  Metas_Filial: ['Ano', 'Linha', 'Regional', 'Unidades', 'T1', 'T2', 'T3', 'T4', 'Total', 'Atualizado_Em'],
+  // foto do funil completo (todas as fases); cada importação é uma foto, o painel usa a mais recente
+  Pipeline: ['Importacao_ID', 'Data_Foto', 'Linha', 'Tipo', 'Fase', 'Status', 'Oportunidade', 'Unidade', 'Produto', 'Modelo', 'Marca',
+    'Vendedor', 'Gestor', 'Valor', 'Quantidade', 'Criado', 'Fechamento', 'Duracao', 'Regiao', 'UF', 'Origem', 'Faturamento', 'Categoria'],
+  // relatório "Máquinas com fechamento para este mês" (uma foto por importação; o painel usa a mais recente de cada mês)
+  Fechamento_Mes: ['Importacao_ID', 'Mes_Ref', 'Data_Foto', 'Oportunidade', 'Vendedor', 'Gestor', 'Unidade', 'Fechamento', 'Fase', 'Produto',
+    'Modelo', 'Marca', 'Categoria', 'Linha', 'Preco_Total', 'Valor_Opp', 'Cidade', 'UF', 'Criado', 'Ultima_Atividade', 'Trade_In'],
+  // o que foi combinado com o vendedor para cada oportunidade do mês
+  Alinhamento_Mes: ['Mes_Ref', 'Oportunidade', 'Vendedor', 'Gestor', 'Valor', 'Compromisso', 'Nova_Data', 'Proximo_Passo', 'Comentario',
+    'Enviado_Em', 'Enviado_Para', 'Confirmado', 'Atualizado_Em', 'Atualizado_Por']
 };
 
 /** Códigos de filial do estoque sem número no nome da unidade de venda (ex.: VS-SP). */
@@ -47,7 +57,10 @@ const CFG_DEFAULT = [
   ['ESTOQUE_HORIZONTE_MESES', '3', 'Horizonte (meses) da necessidade de compra'],
   ['ESTOQUE_SEGURANCA_MESES', '1', 'Estoque de segurança, em meses de venda'],
   ['ESTOQUE_EXCESSO_MESES', '6', 'Cobertura acima disso é considerada excesso'],
-  ['LEAD_TIME_PADRAO', '45', 'Prazo padrão de reposição (dias) quando o produto não tem um']
+  ['LEAD_TIME_PADRAO', '45', 'Prazo padrão de reposição (dias) quando o produto não tem um'],
+  ['MODELOS_INDUSTRIAIS', 'V4000; V7000; F11070; F11070H; F20070; F20070H; F3070; ML8000; MONNALISA', 'Modelos sempre tratados como linha Industrial (separe por ;). A linha definida à mão em Cadastros › Produtos tem prioridade'],
+  ['FUNIL_PROBABILIDADES', 'Prospecção=10; Levantamento=20; Orçamento=30; Proposta=40; Negociação=60; Reserva=70; Aguardando documentos=80; Análise financeira=85; Emissão do contrato=90', 'Chance de fechamento (%) de cada fase do funil, usada no pipeline ponderado'],
+  ['FUNIL_DIAS_SEM_ATIVIDADE', '7', 'Dias sem atividade para marcar uma oportunidade do mês como parada']
 ];
 
 // ---------------------------------------------------------------- Menu / Web App
@@ -238,6 +251,8 @@ function getBootstrap() {
     metasFilial: readTable_(SH.MF),
     produtos: readTable_(SH.PROD),
     unidades: readTable_(SH.UNI),
+    pipeline: lerPipeline_(),
+    fechamento: lerFechamento_(),
     config: getConfigPublica_(),
     usuario: Session.getActiveUser().getEmail(),
     hoje: fmtDate_(new Date()),
@@ -254,14 +269,22 @@ function lerVendas_() {
   const sh = sheet_(SH.BASE);
   const n = sh.getLastRow() - 1;
   if (n < 1) return [];
+  const regras = regrasLinha_();
   return sh.getRange(2, 1, n, HDR.Base_Vendas.length).getValues()
     .filter(r => r[1])
-    .map(r => [
-      r[1] instanceof Date ? fmtDate_(r[1]) : String(r[1]).slice(0, 10),
-      String(r[4]), String(r[5]), String(r[6]), String(r[7]), String(r[8]), String(r[9]), String(r[10]),
-      Number(r[11]) || 0, Number(r[13]) || 0, String(r[14]).trim(), String(r[15]), String(r[16]), String(r[17]),
-      String(r[19] || 'Transacional'), String(r[20] || 'NF'), String(r[21] || categoria_(r[8])), String(r[22] || modelo_(r[8])), String(r[23] || '')
-    ]);
+    .map(r => {
+      const mod = String(r[22] || modelo_(r[8]));
+      let cat = String(r[21] || categoria_(r[8]));
+      if (cat !== 'Equipamento' && ehModeloIndustrial_(regras, mod, r[8]) && !/\bpara\b/i.test(r[8])) cat = 'Equipamento';
+      // a linha segue o modelo (lista de industriais / cadastro), para reclassificar sem reimportar
+      const lin = cat === 'Equipamento' ? linhaItem_(regras, mod, r[8], String(r[19] || 'Transacional')) : String(r[19] || 'Transacional');
+      return [
+        r[1] instanceof Date ? fmtDate_(r[1]) : String(r[1]).slice(0, 10),
+        String(r[4]), String(r[5]), String(r[6]), String(r[7]), String(r[8]), String(r[9]), String(r[10]),
+        Number(r[11]) || 0, Number(r[13]) || 0, String(r[14]).trim(), String(r[15]), String(r[16]), String(r[17]),
+        lin, String(r[20] || 'NF'), cat, mod, String(r[23] || '')
+      ];
+    });
 }
 
 function getConfigPublica_() {
@@ -293,6 +316,14 @@ function salvarTabela(nome, linhas) {
   try {
     if (nome === SH.AUT) {
       linhas.forEach((r, i) => { if (!r.ID) r.ID = 'A' + Utilities.getUuid().slice(0, 6).toUpperCase(); });
+    }
+    if (nome === SH.PROD) {
+      // linha alterada à mão passa a valer acima da regra automática
+      const antes = {}; readTable_(SH.PROD).forEach(p => { antes[String(p.Modelo).toUpperCase()] = p; });
+      linhas.forEach(p => {
+        const a = antes[String(p.Modelo).toUpperCase()];
+        if ((!a && p.Linha) || (a && String(a.Linha) !== String(p.Linha))) p.Observacao = OBS_LINHA_MANUAL_;
+      });
     }
     const chave = { Produtos: 'Modelo', Unidades: 'Codigo_Estoque' }[nome] || 'Nome';
     writeTable_(nome, linhas.filter(r => String(r[chave] || '').trim()));
@@ -381,9 +412,40 @@ function lerEstoque_() {
   };
 }
 
+// ---------------------------------------------------------------- Linha (transacional × industrial) por modelo
+
+const compacto_ = s => norm_(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+const OBS_LINHA_MANUAL_ = 'Linha definida manualmente';
+
+/** Regras de linha: modelos industriais da Configuração + linha definida à mão no cadastro de produtos. */
+function regrasLinha_(prods) {
+  const lista = String(cfg_('MODELOS_INDUSTRIAIS') || '').split(/[;,\n]/).map(compacto_).filter(String);
+  const manual = {};
+  (prods || readTable_(SH.PROD)).forEach(p => {
+    if (String(p.Observacao || '') !== 'Criado automaticamente' && /^(industrial|transacional)$/i.test(String(p.Linha || '')))
+      manual[compacto_(p.Modelo)] = /^ind/i.test(p.Linha) ? 'Industrial' : 'Transacional';
+  });
+  return { lista: lista, manual: manual };
+}
+
+/** Item da lista casa com o modelo (exato) ou, se não for um código de modelo, com a descrição (ex.: MONNALISA). */
+function ehModeloIndustrial_(regras, modelo, desc) {
+  const m = compacto_(modelo), d = compacto_(desc);
+  return regras.lista.some(e => e === m || (!/^[A-Z]{1,2}\d{3,5}[A-Z]{0,2}$/.test(e) && e.length >= 5 && d.indexOf(e) >= 0));
+}
+
+/** Linha final de uma máquina: cadastro manual > lista de modelos industriais > transacional. */
+function linhaItem_(regras, modelo, desc, linhaOrig) {
+  const man = regras.manual[compacto_(modelo)];
+  if (man) return man;
+  // a linha industrial é definida pela lista de modelos (Configurações) — o tipo de registro do Salesforce não decide mais
+  return ehModeloIndustrial_(regras, modelo, desc) ? 'Industrial' : 'Transacional';
+}
+
 /** Cadastra modelos novos (vendas de equipamento + estoque) na aba Produtos. */
 function sincronizarProdutos_() {
   const prods = readTable_(SH.PROD);
+  const regras = regrasLinha_(prods);
   const tem = {}; prods.forEach(p => { tem[String(p.Modelo).toUpperCase()] = 1; });
   const info = {};
   lerVendas_().forEach(r => {
@@ -403,13 +465,13 @@ function sincronizarProdutos_() {
   prods.forEach(p => {
     const o = info[String(p.Modelo).toUpperCase()];
     if (!o || p.Observacao !== 'Criado automaticamente') return;
-    const lin = o.ind && o.ind >= o.rev ? 'Industrial' : 'Transacional';
+    const lin = linhaItem_(regras, p.Modelo, p.Descricao, o.ind && o.ind >= o.rev ? 'Industrial' : 'Transacional');
     if (p.Linha !== lin) { p.Linha = lin; mudou = true; }
   });
   Object.keys(info).forEach(k => {
     if (tem[k]) return;
     const d = Object.keys(info[k].desc).sort((a, b) => info[k].desc[b] - info[k].desc[a])[0] || k;
-    prods.push({ Modelo: k, Descricao: d, Linha: info[k].ind && info[k].ind >= info[k].rev ? 'Industrial' : 'Transacional', Categoria: 'Equipamento',
+    prods.push({ Modelo: k, Descricao: d, Linha: linhaItem_(regras, k, d, info[k].ind && info[k].ind >= info[k].rev ? 'Industrial' : 'Transacional'), Categoria: 'Equipamento',
       Custo_Unitario: '', Lead_Time_Dias: '', Estoque_Minimo: '', Ativo: true, Observacao: 'Criado automaticamente' });
     novos++;
   });

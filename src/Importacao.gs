@@ -3,6 +3,9 @@
  *  - NF       : relatório Salesforce "Vendeu/Ganhou" (Data emissão NF, Valor Total…)  → vendas transacionais faturadas
  *  - FUNIL    : relatório Salesforce "Funil de Vendas de Máquinas" (Tipo de registro, Fase, Preço de venda…)
  *               "Máquina Representação" → linha Industrial; "Máquina Revenda" → linha Transacional
+ *               Só as fases ganhas viram venda; todas as fases (abertas, perdidas, adiadas) vão para a aba Pipeline (foto do funil).
+ *  - FECHAMENTO: relatório "Máquinas com fechamento para este mês" (Data de fechamento, Proprietário, Preço total…)
+ *               → aba Fechamento_Mes, base do alinhamento mensal com os vendedores
  *  - ESTOQUE  : planilha de saldos (Empresa, Unidade, Local, Código, Descrição, Saldo) → posição de estoque
  *
  * Regras de duplicidade:
@@ -40,11 +43,15 @@ function modelo_(desc) {
   const s = String(desc || '').toUpperCase().replace(/\(\*\)/g, ' ');
   const m = s.match(/(?:^|[\s\-\/])([A-Z]{1,2}\d{3,5}[A-Z]{0,2})(?=$|[\s\-\/,)(])/);
   if (m) return m[1];
+  const ml = s.match(/MONNA\s*LISA.*?\b(ML)[\s\-]?(\d{4,5})/) || s.match(/\b(ML)[\s\-](\d{4,5})\b/);
+  if (ml) return ml[1] + ml[2];
   return s.replace(/^IMPRESSORA\s+/, '').replace(/\s+/g, ' ').trim().slice(0, 40);
 }
 
 function categoria_(desc) {
-  return /^\s*(impressora|plotter|m[aá]quina|equipamento|cortadora)/i.test(String(desc || '')) ? 'Equipamento' : 'Suprimento/Peça';
+  const s = String(desc || '');
+  if (/^\s*(impressora|plotter|m[aá]quina|equipamento|cortadora|monna\s*lisa)/i.test(s)) return 'Equipamento';
+  return 'Suprimento/Peça';
 }
 
 function mapearColunas_(headerRow, colmap) {
@@ -75,9 +82,10 @@ function detectarTipo_(values) {
     const t = values[i].map(norm_);
     if (t.some(c => /^saldo/.test(c)) && t.some(c => /^codigo|^cod\.?$/.test(c))) return 'ESTOQUE';
     if (t.some(c => /tipo de registro/.test(c)) || (t.some(c => /^fase/.test(c)) && t.some(c => /preco de venda/.test(c)))) return 'FUNIL';
+    if (t.some(c => /^data de fechamento/.test(c)) && t.some(c => /^preco total/.test(c)) && t.some(c => /propriet/.test(c))) return 'FECHAMENTO';
     if (t.some(c => /data emiss/.test(c)) && t.some(c => /valor total/.test(c))) return 'NF';
   }
-  throw new Error('Formato não reconhecido. Esperado: relatório de NFs (Vendeu/Ganhou), Funil de Vendas de Máquinas ou planilha de saldos de estoque.');
+  throw new Error('Formato não reconhecido. Esperado: relatório de NFs (Vendeu/Ganhou), Funil de Vendas de Máquinas, Máquinas com fechamento para este mês ou planilha de saldos de estoque.');
 }
 
 // ---------------------------------------------------------------- parsers
@@ -145,8 +153,19 @@ const COLMAP_FUNIL_ = [
   ['regiao', [/^regiao/]],
   ['operacao', [/tipo operacao/]],
   ['faturamento', [/data de faturamento/]],
-  ['qtd', [/^quantidade/]]
+  ['qtd', [/^quantidade/]],
+  ['duracao', [/^duracao/]],
+  ['origem', [/origem/]]
 ];
+
+/** Status da fase do Salesforce. */
+function statusFase_(fase) {
+  const f = norm_(fase);
+  if (/ganh/.test(f)) return 'Ganha';
+  if (/perdid/.test(f)) return 'Perdida';
+  if (/adiad/.test(f)) return 'Adiada';
+  return 'Aberta';
+}
 
 function parseFunil_(values) {
   const hIdx = acharCabecalho_(values, t => t.some(c => /tipo de registro|^fase/.test(c)) && t.some(c => /preco de venda|^valor/.test(c)));
@@ -157,7 +176,8 @@ function parseFunil_(values) {
   // gestor vem do cadastro (o funil não traz o superior)
   const cad = {}; readTable_(SH.VEN).forEach(v => { cad[norm_(v.Nome)] = v; });
   const hoje = fmtDate_(new Date());
-  const regs = []; let tipo = '', fase = '', ignoradas = 0;
+  const regras = regrasLinha_();
+  const regs = [], pipe = []; let tipo = '', fase = '', ignoradas = 0;
   for (let i = hIdx + 1; i < values.length; i++) {
     const row = values[i];
     if (!row || !row.some(c => String(c === null || c === undefined ? '' : c).trim())) continue;
@@ -178,16 +198,107 @@ function parseFunil_(values) {
     const vend = String(get(row, 'vendedor') || '').trim();
     const c = cad[norm_(vend)] || {};
     const qtd = parseNum_(get(row, 'qtd'));
-    regs.push({
+    const st = statusFase_(fase);
+    const modelo = modelo_(produto), cat = categoria_(produto);
+    const linha = cat === 'Equipamento' ? linhaItem_(regras, modelo, produto, /represent/i.test(tipo) ? 'Industrial' : 'Transacional') : (/represent/i.test(tipo) ? 'Industrial' : 'Transacional');
+    const regiao = String(get(row, 'regiao') || '').trim();
+    pipe.push([linha, tipo, fase, st, opp, String(get(row, 'unidade') || '').trim(), produto, modelo, String(get(row, 'marca') || '').trim(),
+      vend, c.Gestor || '', valor, isNaN(qtd) ? 1 : qtd, criado || '', fech || '', parseNum_(get(row, 'duracao')) || '', regiao,
+      (regiao.match(/([A-Z]{2})\s*$/) || [])[1] || '', String(get(row, 'origem') || '').trim(), fat || '', cat]);
+    if (st !== 'Ganha') continue; // só o que foi ganho é venda
+    regs.push({ // na base fica a linha do tipo de registro (revenda/representação); a leitura aplica a regra por modelo
       fonte: 'Funil', linha: /represent/i.test(tipo) ? 'Industrial' : 'Transacional', data: data, vendedor: vend,
       gestor: c.Gestor || '', unidade: String(get(row, 'unidade') || '').trim(),
       uf: (String(get(row, 'regiao') || '').match(/([A-Z]{2})\s*$/) || [])[1] || '',
       produto: produto, codigo: '', nf: '', qtd: isNaN(qtd) ? 1 : qtd, vu: valor, vt: valor * (isNaN(qtd) ? 1 : qtd),
       cliente: opp.split(' : ')[0].trim(), cnpj: '', opp: opp,
-      categoria: categoria_(produto), modelo: modelo_(produto), fase: fase || 'Ganho'
+      categoria: cat, modelo: modelo, fase: fase || 'Ganho'
     });
   }
-  return { tipo: 'FUNIL', registros: regs, ignoradas: ignoradas };
+  return { tipo: 'FUNIL', registros: regs, pipeline: pipe, ignoradas: ignoradas };
+}
+
+// ---------------------------------------------------------------- fechamento do mês
+
+const COLMAP_FECH_ = [
+  ['fechamento', [/^data de fechamento/]],
+  ['vendedor', [/propriet/]],
+  ['opp', [/nome da oportunidade/]],
+  ['fase', [/^fase/]],
+  ['produto', [/^nome$/, /^produto/]],
+  ['atividade', [/ultima atividade/]],
+  ['preco', [/^preco total/]],
+  ['cidade', [/^cidade/]],
+  ['uf', [/^estado/, /^uf$/]],
+  ['criado', [/data de criacao/]],
+  ['valorOpp', [/^valor$/, /^valor da oportunidade/]],
+  ['tradein', [/^trade in$/]],
+  ['marca', [/marca/]],
+  ['unidade', [/unidade de venda/]]
+];
+
+/** Item que é a máquina em si (não acessório, tinta ou opcional da oportunidade). */
+function ehMaquinaFech_(nome) {
+  const s = String(nome || '');
+  if (/\bpara\b|opcional|tinta|kit |cabe[cç]a|captador|dryer|reel|rolo|refil|filtro|garantia|instala[cç]/i.test(s)) return false;
+  return categoria_(s) === 'Equipamento' || /impressora|plotter|cortadora|laser|m[aá]quina|printer|versaljet|classic|flat|roll to roll|uv led|dtf|dtg|sublima/i.test(s);
+}
+
+function parseFechamento_(values) {
+  const hIdx = acharCabecalho_(values, t => t.some(c => /^data de fechamento/.test(c)) && t.some(c => /^preco total/.test(c)));
+  if (hIdx < 0) throw new Error('Não encontrei o cabeçalho do relatório de fechamento do mês.');
+  const map = mapearColunas_(values[hIdx], COLMAP_FECH_);
+  ['opp', 'produto', 'preco'].forEach(c => { if (map[c] === undefined) throw new Error('Coluna obrigatória não encontrada no fechamento do mês: ' + c); });
+  const get = (row, c) => map[c] === undefined ? '' : row[map[c]];
+  const cad = {}; readTable_(SH.VEN).forEach(v => { cad[norm_(v.Nome)] = v; });
+  // unidade de venda: pela foto do funil (mesma oportunidade) ou pelo cadastro do vendedor
+  const uniOpp = {}; lerPipeline_().linhas.forEach(r => { if (r[5]) uniOpp[norm_(r[4])] = r[5]; });
+  const regras = regrasLinha_();
+  const regs = []; let fech = '', vend = '', opp = '', ignoradas = 0;
+  for (let i = hIdx + 1; i < values.length; i++) {
+    const row = values[i];
+    if (!row || !row.some(c => String(c === null || c === undefined ? '' : c).trim())) continue;
+    const f0 = String(get(row, 'fechamento') || '').trim();
+    if (ehRodape_(norm_(f0)) || row.slice(0, 6).some(c => typeof c === 'string' && /^(soma|contagem|total|subtotal)$/.test(norm_(c)))) continue;
+    if (f0) fech = parseDataISO_(get(row, 'fechamento')) || fech;
+    const v0 = String(get(row, 'vendedor') || '').trim(); if (v0) vend = v0;
+    const o0 = String(get(row, 'opp') || '').trim(); if (o0) opp = o0;
+    const produto = String(get(row, 'produto') || '').trim();
+    const preco = parseNum_(get(row, 'preco'));
+    if (!opp || !produto || isNaN(preco)) { if (produto) ignoradas++; continue; }
+    const c = cad[norm_(vend)] || {};
+    const modelo = modelo_(produto), maq = ehMaquinaFech_(produto);
+    regs.push({ opp: opp, vendedor: vend, gestor: c.Gestor || '', unidade: String(get(row, 'unidade') || '').trim() || uniOpp[norm_(opp)] || c.Unidade || '',
+      fechamento: fech, fase: String(get(row, 'fase') || '').trim(), produto: produto, modelo: modelo, marca: String(get(row, 'marca') || '').trim(),
+      categoria: maq ? 'Equipamento' : 'Suprimento/Peça', linha: maq ? linhaItem_(regras, modelo, produto, 'Transacional') : '',
+      preco: preco, valorOpp: parseNum_(get(row, 'valorOpp')) || 0, cidade: String(get(row, 'cidade') || '').trim(),
+      uf: String(get(row, 'uf') || '').trim().toUpperCase(), criado: parseDataISO_(get(row, 'criado')) || '',
+      atividade: parseDataISO_(get(row, 'atividade')) || '', tradein: isTrue_(get(row, 'tradein')) ? 'S' : '' });
+  }
+  // mês de referência = mês mais frequente das datas de fechamento
+  const cont = {}; regs.forEach(r => { if (r.fechamento) { const k = r.fechamento.slice(0, 7); cont[k] = (cont[k] || 0) + 1; } });
+  const mesRef = Object.keys(cont).sort((a, b) => cont[b] - cont[a])[0] || fmtDate_(new Date()).slice(0, 7);
+  return { tipo: 'FECHAMENTO', registros: regs, mesRef: mesRef, ignoradas: ignoradas };
+}
+
+function resumoFechamento_(p) {
+  const opps = {}, vend = {};
+  p.registros.forEach(r => { const o = opps[r.opp] = opps[r.opp] || { v: 0, maq: 0 }; o.v += r.preco; if (r.categoria === 'Equipamento') o.maq += r.preco; vend[r.vendedor] = 1; });
+  const ks = Object.keys(opps);
+  const ant = lerFechamento_().fotos.filter(f => f.mes === p.mesRef).pop();
+  return { tipo: 'FECHAMENTO', lidas: p.registros.length, novas: p.registros.length, ignoradas: p.ignoradas, mesRef: p.mesRef,
+    oportunidades: ks.length, vendedores: Object.keys(vend).length, valorTotal: ks.reduce((s, k) => s + opps[k].v, 0),
+    valorMaquinas: ks.reduce((s, k) => s + opps[k].maq, 0), substitui: !!ant, fotoAnterior: ant ? ant.data : '' };
+}
+
+function resumoPipeline_(pipe) {
+  if (!pipe || !pipe.length) return null;
+  const o = { linhas: pipe.length, Aberta: 0, Ganha: 0, Perdida: 0, Adiada: 0, valorAberto: 0, opps: 0 };
+  const opps = {};
+  pipe.forEach(r => { o[r[3]] = (o[r[3]] || 0) + 1; if (r[3] === 'Aberta') o.valorAberto += Number(r[11]) || 0; opps[r[4]] = 1; });
+  o.opps = Object.keys(opps).length;
+  o.completo = pipe.some(r => r[3] !== 'Ganha');
+  return o;
 }
 
 const COLMAP_EST_ = [
@@ -224,6 +335,7 @@ function parseGrade_(values) {
   const tipo = detectarTipo_(values);
   if (tipo === 'ESTOQUE') return parseEstoque_(values);
   if (tipo === 'FUNIL') return parseFunil_(values);
+  if (tipo === 'FECHAMENTO') return parseFechamento_(values);
   return parseNF_(values);
 }
 
@@ -343,7 +455,10 @@ function previsualizarGrade(values, opcoes) {
   opcoes = opcoes || {};
   const p = parseGrade_(values);
   if (p.tipo === 'ESTOQUE') return resumoEstoque_(p, opcoes.dataPosicao || fmtDate_(new Date()), opcoes.modoEstoque);
-  return resumoVendas_(p, classificar_(p));
+  if (p.tipo === 'FECHAMENTO') return resumoFechamento_(p);
+  const res = resumoVendas_(p, classificar_(p));
+  if (p.pipeline) res.pipeline = resumoPipeline_(p.pipeline);
+  return res;
 }
 
 /** Importa a grade vinda do navegador (CSV/XLSX). */
@@ -368,12 +483,24 @@ function gravar_(p, origem, arquivo, opcoes) {
     const agora = new Date();
     let res;
     if (p.tipo === 'ESTOQUE') res = gravarEstoque_(p, id, opcoes.dataPosicao || fmtDate_(agora), opcoes.modoEstoque);
-    else res = gravarVendas_(p, id, agora);
+    else if (p.tipo === 'FECHAMENTO') res = gravarFechamento_(p, id, agora);
+    else {
+      res = gravarVendas_(p, id, agora);
+      // funil completo (com fases abertas/perdidas): grava a foto do pipeline
+      const rp = resumoPipeline_(p.pipeline);
+      if (rp && rp.completo) { gravarPipeline_(p.pipeline, id, agora); res.pipeline = rp; }
+    }
     res.importacaoId = id;
-    const origemTxt = origem + ' • ' + p.tipo + (p.tipo === 'ESTOQUE' && res.modo === 'PARCIAL' ? ' (parcial)' : '') + (res.atualizadas ? ' • ' + res.atualizadas + ' atualizada(s)' : '');
+    const origemTxt = origem + ' • ' + p.tipo + (p.tipo === 'ESTOQUE' && res.modo === 'PARCIAL' ? ' (parcial)' : '') +
+      (res.pipeline ? ' + pipeline (' + res.pipeline.linhas + ' linhas)' : '') + (p.tipo === 'FECHAMENTO' ? ' ' + res.mesRef : '') +
+      (res.atualizadas ? ' • ' + res.atualizadas + ' atualizada(s)' : '');
     appendRows_(SH.IMP, [[id, agora, origemTxt, arquivo, res.lidas, res.novas, res.duplicadas || 0, res.ignoradas || 0,
-      res.de || res.dataPosicao || '', res.ate || res.dataPosicao || '', p.tipo === 'ESTOQUE' ? res.unidadesFinal : (res.valorNovo || 0), Session.getActiveUser().getEmail()]]);
-    if (p.tipo !== 'ESTOQUE' && (res.novas || res.atualizadas)) res.equipe = sincronizarEquipe();
+      res.de || res.dataPosicao || res.mesRef || '', res.ate || res.dataPosicao || res.mesRef || '',
+      p.tipo === 'ESTOQUE' ? res.unidadesFinal : p.tipo === 'FECHAMENTO' ? res.valorTotal : (res.valorNovo || 0), Session.getActiveUser().getEmail()]]);
+    if ((p.tipo === 'NF' || p.tipo === 'FUNIL') && (res.novas || res.atualizadas)) res.equipe = sincronizarEquipe();
+    // vendedores que só aparecem no funil / fechamento do mês também entram no cadastro (para receber o acordado)
+    const extras = p.tipo === 'FECHAMENTO' ? p.registros.map(r => [r.vendedor, r.unidade]) : (res.pipeline ? p.pipeline.map(r => [r[9], r[5]]) : []);
+    if (extras.length) res.vendedoresNovos = incluirVendedores_(extras);
     res.produtosNovos = sincronizarProdutos_();
     sincronizarUnidades_();
     return res;
@@ -481,6 +608,7 @@ function removerImportacao(importacaoId) {
         if (manter.length) sh.getRange(2, 1, manter.length, HDR.Estoque.length).setValues(manter);
       }
     }
+    removidas += removerPorId_(SH.PIPE, importacaoId) + removerPorId_(SH.FECH, importacaoId);
     writeTable_(SH.IMP, readTable_(SH.IMP).map(r => {
       if (r.Importacao_ID === importacaoId && !/^\[DESFEITA\]/.test(r.Arquivo)) r.Arquivo = '[DESFEITA] ' + r.Arquivo;
       return r;

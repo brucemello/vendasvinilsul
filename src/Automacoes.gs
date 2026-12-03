@@ -11,6 +11,7 @@
  *  RANKING              – ranking parcial do mês para a equipe
  *  LEMBRETE_IMPORTACAO  – lembra a gestora de importar quando a última importação tem mais de N dias
  *  ESTOQUE              – estoque × giro: ruptura, risco, excesso, sem giro e sugestão de compra (Parametro = horizonte em meses)
+ *  FUNIL_MES            – oportunidades com fechamento no mês + o acordado (cada vendedor recebe as suas; a gestora o consolidado)
  *
  * Destinatários: GESTORA, GESTORES, VENDEDORES e/ou e-mails separados por ";".
  *  - Em SEM_VENDA e META_RISCO, "VENDEDORES" = cada vendedor recebe o seu e-mail individual, com o gestor em cópia.
@@ -27,7 +28,8 @@ function AUT_DEFAULT() {
     { ID: 'A04', Ativo: true, Nome: 'Fechamento mensal', Tipo: 'FECHAMENTO', Frequencia: 'MENSAL', Dia: 3, Hora: 8, Parametro: '', Destinatarios: 'GESTORA', Incluir_IA: 'S', Ultimo_Disparo: '', Observacao: 'Dia 3 de cada mês' },
     { ID: 'A05', Ativo: false, Nome: 'Ranking parcial para a equipe', Tipo: 'RANKING', Frequencia: 'SEMANAL', Dia: 5, Hora: 17, Parametro: 10, Destinatarios: 'VENDEDORES;GESTORES', Incluir_IA: 'N', Ultimo_Disparo: '', Observacao: 'Sexta às 17h — Top 10' },
     { ID: 'A06', Ativo: true, Nome: 'Lembrete de importação', Tipo: 'LEMBRETE_IMPORTACAO', Frequencia: 'SEMANAL', Dia: 1, Hora: 7, Parametro: 35, Destinatarios: 'GESTORA', Incluir_IA: 'N', Ultimo_Disparo: '', Observacao: 'Se a última importação tiver mais de 35 dias' },
-    { ID: 'A07', Ativo: true, Nome: 'Estoque e sugestão de compra', Tipo: 'ESTOQUE', Frequencia: 'SEMANAL', Dia: 1, Hora: 8, Parametro: 3, Destinatarios: 'GESTORA', Incluir_IA: 'S', Ultimo_Disparo: '', Observacao: 'Ruptura, risco, excesso e o que comprar para os próximos 3 meses' }
+    { ID: 'A07', Ativo: true, Nome: 'Estoque e sugestão de compra', Tipo: 'ESTOQUE', Frequencia: 'SEMANAL', Dia: 1, Hora: 8, Parametro: 3, Destinatarios: 'GESTORA', Incluir_IA: 'S', Ultimo_Disparo: '', Observacao: 'Ruptura, risco, excesso e o que comprar para os próximos 3 meses' },
+    { ID: 'A08', Ativo: false, Nome: 'Cobrança do funil do mês', Tipo: 'FUNIL_MES', Frequencia: 'SEMANAL', Dia: 1, Hora: 9, Parametro: '', Destinatarios: 'VENDEDORES;GESTORA', Incluir_IA: 'N', Ultimo_Disparo: '', Observacao: 'Toda segunda: cada vendedor recebe as oportunidades do mês e o que foi acordado' }
   ];
 }
 
@@ -109,6 +111,7 @@ function executarRegra_(r, teste) {
     case 'RANKING': return regraRanking_(r, ctx);
     case 'LEMBRETE_IMPORTACAO': return regraLembrete_(r, ctx);
     case 'ESTOQUE': return regraEstoque_(r, ctx);
+    case 'FUNIL_MES': return regraFunilMes_(r, ctx);
     default: throw new Error('Tipo de automação desconhecido: ' + r.Tipo);
   }
 }
