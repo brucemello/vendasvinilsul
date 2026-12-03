@@ -1161,7 +1161,10 @@ function analiseEstoque(){
   const metasMod={}; (S.boot.metas||[]).filter(x=>x.Nivel==='Modelo').forEach(x=>{ if(mesesH.some(([y,mm])=>+x.Ano===y&&+x.Mes===mm)){ const k=String(x.Nome).toUpperCase(); metasMod[k]=(metasMod[k]||0)+(+x.Meta_Qtd||0); } });
   // plano anual: metas do ano escolhido (valor por mês → fator e sazonalidade; ou unidades por modelo)
   const anoM=P.anoMeta||c.y+1, iniAno=anoM*12, idxMes=t=>[Math.floor(t/12),t%12+1];
-  const mesesAntes=[]; for(let t=fimIdx+1;t<iniAno;t++) mesesAntes.push(idxMes(t));
+  // o plano anual também parte de hoje: meses que já passaram não entram, e o mês atual entra só pelos dias que faltam
+  const hojeIdx=+hojeISO().slice(0,4)*12+(+hojeISO().slice(5,7))-1, fimAno=iniAno+11;
+  const mesesAntes=[]; for(let t=hojeIdx;t<iniAno;t++) mesesAntes.push(idxMes(t));
+  const fracMes=t=>{ if(t!==hojeIdx) return 1; const h=hojeISO(), dm=new Date(+h.slice(0,4),+h.slice(5,7),0).getDate(); return (dm-(+h.slice(8,10))+1)/dm; };
   const metaAnoMes=[...Array(12)].map((_,i)=>metaMes(anoM,i+1,ff));
   const temMetaAno=metaAnoMes.some(x=>x!=null), metaAnoValor=soma(metaAnoMes,x=>x||0);
   const fatorAno=temMetaAno&&ritmo?metaAnoValor/(ritmo*12):null;
@@ -1201,16 +1204,19 @@ function analiseEstoque(){
     // plano anual do modelo: demanda mês a mês até o fim do ano da meta, mês em que o estoque acaba e data limite do pedido
     let ano=null;
     const mensalAno = modAno[o.modelo] ? modAno[o.modelo] : (fatorAno!=null ? perfilAno.map(pf=>giro*fatorAno*12*pf) : null);
-    if(mensalAno && !industrial){
-      const antes=mesesAntes.map(([yy,mm])=>giro*fatorMes(yy,mm));
-      const serie=antes.concat(mensalAno), rotulos=mesesAntes.concat([...Array(12)].map((_,i)=>[anoM,i+1]));
+    if(mensalAno && !industrial && fimAno>=hojeIdx){
+      const ts=[]; for(let t=hojeIdx;t<=fimAno;t++) ts.push(t);
+      const rotulos=ts.map(idxMes), serie=ts.map(t=>{ const [yy,mm]=idxMes(t); return (t>=iniAno?mensalAno[mm-1]:giro*fatorMes(yy,mm))*fracMes(t); });
+      const antes=soma(serie.filter((d,i)=>ts[i]<iniAno)), demandaAno=soma(serie.filter((d,i)=>ts[i]>=iniAno));
       const segUn=Math.max((soma(mensalAno)/12)*P.seg,+p.Estoque_Minimo||0);
       let acum=0, acaba=-1; serie.forEach((d,i)=>{ acum+=d; if(acaba<0 && o.disp-acum<segUn) acaba=i; });
-      const demandaAno=soma(mensalAno), total=soma(serie);
-      const comprar=Math.max(0,Math.ceil(total+segUn-o.disp));
+      // o pedido feito hoje só chega depois do prazo: o consumo até a chegada sai do estoque atual
+      let rest=lead, consumo=0; for(let i=0;i<serie.length&&rest>0;i++){ const fr=fracMes(ts[i]); const usa=Math.min(rest,fr); consumo+=serie[i]*(fr?usa/fr:0); rest-=usa; }
+      const chegaNoAno=rest<=0, total=soma(serie), estCheg=Math.max(0,o.disp-consumo);
+      const comprar=chegaNoAno?Math.max(0,Math.ceil(total-consumo+segUn-estCheg)):0;
       let pedirAte=null;
-      if(acaba>=0){ const [ya,ma]=rotulos.at(acaba); const tPed=ya*12+ma-1-Math.ceil(lead); pedirAte=tPed<=fimIdx+1?'agora':MES[tPed%12]+'/'+String(Math.floor(tPed/12)).slice(2); }
-      ano={demanda:demandaAno, antes:soma(antes), comprar, valor:comprar*(custo||preco), acabaEm:acaba>=0?MES[rotulos.at(acaba)[1]-1]+'/'+String(rotulos.at(acaba)[0]).slice(2):null, pedirAte, porModelo:!!modAno[o.modelo]};
+      if(acaba>=0){ const [ya,ma]=rotulos.at(acaba); const tPed=ya*12+ma-1-Math.ceil(lead); pedirAte=tPed<=hojeIdx?'agora':MES[tPed%12]+'/'+String(Math.floor(tPed/12)).slice(2); }
+      ano={demanda:demandaAno, antes, comprar, naoChega:!chegaNoAno, valor:comprar*(custo||preco), acabaEm:acaba>=0?MES[rotulos.at(acaba)[1]-1]+'/'+String(rotulos.at(acaba)[0]).slice(2):null, pedirAte, porModelo:!!modAno[o.modelo]};
     }
     return {...o, linha:p.Linha||'Transacional', descricao:p.Descricao||o.descricao, giro, lead, preco, custo, cobertura, demanda, metaQtd, necessidade, sugestao, status, dsv, chegada, estChegada, consumoAteChegada, restoMes, funil:fu, funJan, sugestaoFunil, leituraFunil,
       valorSugestao:sugestao*(custo||preco), valorDisp:o.disp*preco, ano};
@@ -1339,7 +1345,7 @@ function renderEstoque(){
 function colAno(x){
   if(!x.ano) return '<td class="n muted" colspan="4">'+(x.linha==='Industrial'?'sob encomenda':'sem meta')+'</td>';
   const p=x.ano.pedirAte;
-  return '<td class="n">'+x.ano.demanda.toFixed(0)+(x.ano.porModelo?' <span class="tag neu">modelo</span>':'')+'</td><td class="n">'+(x.ano.comprar?'<b style="color:var(--brand-2)">'+x.ano.comprar+'</b>':'<span class="tag good">não precisa</span>')+'</td><td class="c">'+(x.ano.acabaEm||'—')+'</td><td class="c">'+(p?(p==='agora'?'<span class="tag bad">agora</span>':'<span class="tag warn">'+p+'</span>'):'·')+'</td>';
+  return '<td class="n">'+x.ano.demanda.toFixed(0)+(x.ano.porModelo?' <span class="tag neu">modelo</span>':'')+'</td><td class="n">'+(x.ano.comprar?'<b style="color:var(--brand-2)">'+x.ano.comprar+'</b>':x.ano.naoChega?'<span class="tag neu" title="um pedido feito hoje chega depois do fim do ano da meta">não chega a tempo</span>':'<span class="tag good">não precisa</span>')+'</td><td class="c">'+(x.ano.acabaEm||'—')+'</td><td class="c">'+(p?(p==='agora'?'<span class="tag bad">agora</span>':'<span class="tag warn">'+p+'</span>'):'·')+'</td>';
 }
 
 /* ---------- análise individual do equipamento */
