@@ -19,6 +19,7 @@ function removerPorId_(nome, id) {
   const manter = dados.filter(r => r[0] !== id);
   const rem = dados.length - manter.length;
   if (rem) {
+    inval_(nome);
     sh.getRange(2, 1, n, w).clearContent();
     if (manter.length) sh.getRange(2, 1, manter.length, w).setValues(manter);
   }
@@ -31,6 +32,12 @@ function podarFotos_(nome, max, idxGrupo) {
   const n = sh.getLastRow() - 1;
   if (n < 1) return;
   const w = HDR[nome].length;
+  // primeiro só as colunas de id/grupo: a aba inteira só é lida quando há foto velha para apagar
+  const chaves = sh.getRange(2, 1, n, Math.max(1, idxGrupo + 1)).getValues();
+  const cont = {};
+  chaves.forEach(r => { const g = idxGrupo >= 0 ? isoCel_(r[idxGrupo]).slice(0, 7) : '*'; (cont[g] = cont[g] || {})[r[0]] = 1; });
+  if (!Object.keys(cont).some(g => Object.keys(cont[g]).filter(String).length > max)) return;
+  inval_(nome);
   const dados = sh.getRange(2, 1, n, w).getValues();
   const ids = {};
   dados.forEach(r => { const g = idxGrupo >= 0 ? isoCel_(r[idxGrupo]).slice(0, 7) : '*'; (ids[g] = ids[g] || {})[r[0]] = 1; });
@@ -71,14 +78,19 @@ function gravarPipeline_(pipe, id, agora) {
  * linhas: [0 linha, 1 tipo, 2 fase, 3 status, 4 oportunidade, 5 unidade, 6 produto, 7 modelo, 8 marca, 9 vendedor, 10 gestor,
  *          11 valor, 12 qtd, 13 criado, 14 fechamento, 15 duração, 16 região, 17 UF, 18 origem, 19 faturamento, 20 categoria]
  */
-function lerPipeline_() {
+function lerPipeline_() { return memo_('pipeline', lerPipelinePlanilha_); }
+function lerPipelinePlanilha_() {
   const sh = sheet_(SH.PIPE);
   const n = sh.getLastRow() - 1;
   if (n < 1) return { foto: '', importacao: '', linhas: [], fotos: [] };
-  const v = sh.getRange(2, 1, n, HDR.Pipeline.length).getValues().filter(r => r[0]);
-  const fotos = {}; v.forEach(r => { fotos[r[0]] = isoCel_(r[1]); });
+  // lê só as colunas de id e data para achar a foto mais recente; depois só as linhas dela
+  const idx = sh.getRange(2, 1, n, 2).getValues();
+  const fotos = {}; idx.forEach(r => { if (r[0]) fotos[r[0]] = isoCel_(r[1]); });
   const ids = Object.keys(fotos).sort();
   const ult = ids[ids.length - 1];
+  let ini = -1, fim = -1;
+  idx.forEach((r, i) => { if (r[0] === ult) { if (ini < 0) ini = i; fim = i; } });
+  const v = ini < 0 ? [] : sh.getRange(2 + ini, 1, fim - ini + 1, HDR.Pipeline.length).getValues().filter(r => r[0]);
   const regras = regrasLinha_();
   const cad = {}; readTable_(SH.VEN).forEach(x => { cad[norm_(x.Nome)] = x; });
   return {
@@ -92,6 +104,20 @@ function lerPipeline_() {
         String(r[20]), isoCel_(r[21]), cat];
     })
   };
+}
+
+/** Unidade de venda de cada oportunidade na foto mais recente do funil (lê só as colunas necessárias). */
+function unidadesPorOpp_() {
+  if (MEMO_.pipeline) { const o = {}; MEMO_.pipeline.linhas.forEach(r => { if (r[5]) o[norm_(r[4])] = r[5]; }); return o; }
+  const sh = sheet_(SH.PIPE);
+  const n = sh.getLastRow() - 1;
+  const o = {};
+  if (n < 1) return o;
+  const ids = sh.getRange(2, 1, n, 1).getValues().map(r => r[0]);
+  const ult = ids.filter(String).sort().pop();
+  const ini = ids.indexOf(ult), fim = ids.lastIndexOf(ult);
+  sh.getRange(2 + ini, 1, fim - ini + 1, 8).getValues().forEach(r => { if (r[0] === ult && r[7]) o[norm_(r[6])] = String(r[7]); });
+  return o;
 }
 
 // ---------------------------------------------------------------- fechamento do mês
@@ -110,7 +136,8 @@ function gravarFechamento_(p, id, agora) {
  * linhas: [0 mês, 1 oportunidade, 2 vendedor, 3 gestor, 4 unidade, 5 fechamento, 6 fase, 7 produto, 8 modelo, 9 marca, 10 categoria,
  *          11 linha, 12 preço, 13 valor opp, 14 cidade, 15 UF, 16 criado, 17 última atividade, 18 trade-in]
  */
-function lerFechamento_() {
+function lerFechamento_() { return memo_('fech', lerFechamentoPlanilha_); }
+function lerFechamentoPlanilha_() {
   const sh = sheet_(SH.FECH);
   const n = sh.getLastRow() - 1;
   const vazio = { fotos: [], linhas: [], alinhamentos: [], meses: [] };

@@ -2,7 +2,7 @@
  * Painel de Gestão de Vendas — Epson | Vinisul
  * Núcleo: estrutura da planilha, menu, web app e API de dados para o painel.
  */
-const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.1.0' };
+const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.1.1' };
 
 const SH = {
   BASE: 'Base_Vendas', IMP: 'Importacoes', GES: 'Gestores', VEN: 'Vendedores', MET: 'Metas',
@@ -190,15 +190,28 @@ function cellOut_(v) {
   return v;
 }
 
+// ---------------------------------------------------------------- cache da execução
+// Cada chamada ao servidor lê cada aba no máximo uma vez; toda gravação limpa o que depende daquela aba.
+const MEMO_ = {};
+function memo_(k, fn) { if (!(k in MEMO_)) MEMO_[k] = fn(); return MEMO_[k]; }
+const DEPENDE_ = {
+  Base_Vendas: ['vendas'], Estoque: ['estoque'], Pipeline: ['pipeline'], Fechamento_Mes: ['fech'], Alinhamento_Mes: ['fech'],
+  Produtos: ['regras', 'vendas', 'pipeline'], Config: ['regras', 'vendas', 'pipeline'], Vendedores: ['pipeline', 'fech']
+};
+function inval_(name) { delete MEMO_['T|' + name]; (DEPENDE_[name] || []).forEach(k => { delete MEMO_[k]; }); }
+
 function readTable_(name) {
-  const sh = sheet_(name);
-  const v = sh.getDataRange().getValues();
-  const h = v.shift() || [];
-  return v.filter(r => r.some(c => c !== '' && c !== null))
-    .map(r => { const o = {}; h.forEach((k, i) => { o[k] = cellOut_(r[i]); }); return o; });
+  const base = memo_('T|' + name, () => {
+    const v = sheet_(name).getDataRange().getValues();
+    const h = v.shift() || [];
+    return v.filter(r => r.some(c => c !== '' && c !== null))
+      .map(r => { const o = {}; h.forEach((k, i) => { o[k] = cellOut_(r[i]); }); return o; });
+  });
+  return base.map(o => Object.assign({}, o)); // cópia: quem altera não suja o cache
 }
 
 function writeTable_(name, objs) {
+  inval_(name);
   const sh = sheet_(name);
   const h = HDR[name];
   const last = sh.getLastRow();
@@ -211,6 +224,7 @@ function writeTable_(name, objs) {
 
 function appendRows_(name, rows) {
   if (!rows.length) return;
+  inval_(name);
   const sh = sheet_(name);
   sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
 }
@@ -265,7 +279,8 @@ function getBootstrap() {
  * [0 data, 1 vendedor, 2 gestor, 3 unidade, 4 uf, 5 produto, 6 codigo, 7 nf, 8 qtd, 9 valor, 10 cliente, 11 cnpj, 12 oportunidade, 13 importacao,
  *  14 linha, 15 fonte, 16 categoria, 17 modelo, 18 fase]
  */
-function lerVendas_() {
+function lerVendas_() { return memo_('vendas', lerVendasPlanilha_); }
+function lerVendasPlanilha_() {
   const sh = sheet_(SH.BASE);
   const n = sh.getLastRow() - 1;
   if (n < 1) return [];
@@ -394,7 +409,8 @@ function sincronizarEquipe() {
 // ---------------------------------------------------------------- Estoque, produtos e unidades
 
 /** Última posição de estoque + histórico resumido (total por data). */
-function lerEstoque_() {
+function lerEstoque_() { return memo_('estoque', lerEstoquePlanilha_); }
+function lerEstoquePlanilha_() {
   const sh = sheet_(SH.EST);
   const n = sh.getLastRow() - 1;
   if (n < 1) return { posicao: '', linhas: [], historico: [] };
@@ -419,6 +435,7 @@ const OBS_LINHA_MANUAL_ = 'Linha definida manualmente';
 
 /** Regras de linha: modelos industriais da Configuração + linha definida à mão no cadastro de produtos. */
 function regrasLinha_(prods) {
+  if (!prods) return memo_('regras', () => regrasLinha_(readTable_(SH.PROD)));
   const lista = String(cfg_('MODELOS_INDUSTRIAIS') || '').split(/[;,\n]/).map(compacto_).filter(String);
   const manual = {};
   (prods || readTable_(SH.PROD)).forEach(p => {

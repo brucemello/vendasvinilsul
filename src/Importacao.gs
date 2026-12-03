@@ -252,7 +252,7 @@ function parseFechamento_(values) {
   const get = (row, c) => map[c] === undefined ? '' : row[map[c]];
   const cad = {}; readTable_(SH.VEN).forEach(v => { cad[norm_(v.Nome)] = v; });
   // unidade de venda: pela foto do funil (mesma oportunidade) ou pelo cadastro do vendedor
-  const uniOpp = {}; lerPipeline_().linhas.forEach(r => { if (r[5]) uniOpp[norm_(r[4])] = r[5]; });
+  const uniOpp = unidadesPorOpp_();
   const regras = regrasLinha_();
   const regs = []; let fech = '', vend = '', opp = '', ignoradas = 0;
   for (let i = hIdx + 1; i < values.length; i++) {
@@ -501,8 +501,9 @@ function gravar_(p, origem, arquivo, opcoes) {
     // vendedores que só aparecem no funil / fechamento do mês também entram no cadastro (para receber o acordado)
     const extras = p.tipo === 'FECHAMENTO' ? p.registros.map(r => [r.vendedor, r.unidade]) : (res.pipeline ? p.pipeline.map(r => [r[9], r[5]]) : []);
     if (extras.length) res.vendedoresNovos = incluirVendedores_(extras);
-    res.produtosNovos = sincronizarProdutos_();
-    sincronizarUnidades_();
+    // cadastros automáticos só quando o lote pode trazer modelo ou filial nova
+    if (p.tipo === 'ESTOQUE' || res.novas || res.atualizadas) res.produtosNovos = p.tipo === 'FECHAMENTO' ? 0 : sincronizarProdutos_();
+    if (p.tipo === 'ESTOQUE') sincronizarUnidades_();
     return res;
   } finally { lock.releaseLock(); }
 }
@@ -524,6 +525,7 @@ function gravarVendas_(p, id, agora) {
       row[19] = r.linha; row[23] = r.fase;
     });
     sh.getRange(2, 1, n, HDR.Base_Vendas.length).setValues(dados);
+    inval_(SH.BASE);
   }
   // 2) NFs substituem linhas do funil da mesma oportunidade + modelo
   let substituidas = 0;
@@ -569,6 +571,7 @@ function gravarEstoque_(p, id, dataPosicao, modo) {
     const dados = sh.getRange(2, 1, n, HDR.Estoque.length).getValues();
     const manter = dados.filter(r => iso(r[0]) !== dataPosicao);
     if (manter.length !== dados.length) {
+      inval_(SH.EST);
       sh.getRange(2, 1, n, HDR.Estoque.length).clearContent();
       if (manter.length) sh.getRange(2, 1, manter.length, HDR.Estoque.length).setValues(manter);
     }
@@ -586,6 +589,7 @@ function removerLinhasBase_(filtro) {
   const manter = dados.filter(r => !filtro(r));
   const removidas = dados.length - manter.length;
   if (removidas) {
+    inval_(SH.BASE);
     sh.getRange(2, 1, n, HDR.Base_Vendas.length).clearContent();
     if (manter.length) sh.getRange(2, 1, manter.length, HDR.Base_Vendas.length).setValues(manter);
   }
@@ -603,6 +607,7 @@ function removerImportacao(importacaoId) {
       const dados = sh.getRange(2, 1, n, HDR.Estoque.length).getValues();
       const manter = dados.filter(r => r[9] !== importacaoId);
       if (manter.length !== dados.length) {
+        inval_(SH.EST);
         removidas += dados.length - manter.length;
         sh.getRange(2, 1, n, HDR.Estoque.length).clearContent();
         if (manter.length) sh.getRange(2, 1, manter.length, HDR.Estoque.length).setValues(manter);

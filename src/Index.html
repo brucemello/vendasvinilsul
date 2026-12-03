@@ -1481,12 +1481,12 @@ function lerArquivo(file){ processarArquivos([file]); }
 async function processarArquivos(files){
   if(files.length===1){ loading(true,'Lendo '+files[0].name+'…'); try{ const g=await lerGrade(files[0]); return preImport(g,files[0].name); }catch(e){ return erro(e); } }
   if(!$('dataPosicao').value) $('dataPosicao').value=S.boot.hoje||new Date().toISOString().slice(0,10);
-  const lote=[];
-  for(const f of files){
-    loading(true,'Lendo e analisando '+f.name+'…');
-    try{ const grade=await lerGrade(f); const p=await api('previsualizarGrade',grade,{dataPosicao:$('dataPosicao').value}); lote.push({nome:f.name,grade,p}); }
-    catch(e){ lote.push({nome:f.name,erro:(e&&e.message)||String(e)}); }
-  }
+  // lê os arquivos no navegador e analisa todos ao mesmo tempo no servidor
+  loading(true,'Analisando '+files.length+' arquivos…');
+  const lote=await Promise.all(files.map(async f=>{
+    try{ const grade=await lerGrade(f); const p=await api('previsualizarGrade',grade,{dataPosicao:$('dataPosicao').value}); return {nome:f.name,grade,p}; }
+    catch(e){ return {nome:f.name,erro:(e&&e.message)||String(e)}; }
+  }));
   loading(false);
   // ordem de importação: NFs, depois funil, estoque por último
   const ordem={NF:0,FUNIL:1,FECHAMENTO:2,ESTOQUE:3}; lote.sort((a,b)=>(a.erro?9:ordem[a.p.tipo])-(b.erro?9:ordem[b.p.tipo]));
