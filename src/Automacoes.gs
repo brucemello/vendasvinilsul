@@ -563,8 +563,16 @@ function analiseEstoque_(ctx, horizonte) {
   });
   // fator da meta: meta dos próximos H meses ÷ ritmo atual de faturamento (equipamentos)
   const ritmo = eq.filter(v => meses.indexOf(ym(v)) >= 0).reduce((s, v) => s + v[9], 0) / N;
-  let metaH = 0, nMeta = 0; const ini = new Date(cy, cm - (completo ? 0 : 1), 1);
-  for (let i = 0; i < H; i++) { const d = new Date(ini.getFullYear(), ini.getMonth() + i, 1); const x = metaDe_(ctx, d.getFullYear(), d.getMonth() + 1, 'Geral'); if (x) { metaH += x; nMeta++; } }
+  // a conta parte de hoje: até o pedido chegar (prazo de reposição) as vendas saem do estoque atual; a compra cobre H meses depois da chegada.
+  // mês com meta: giro × (meta ÷ ritmo); mês sem meta cadastrada: giro puro
+  const fatCache = {};
+  const fatorMes = (y, mm) => { const k = y * 12 + mm; if (!(k in fatCache)) { const x = metaDe_(ctx, y, mm, 'Geral'); fatCache[k] = x && ritmo ? x / ritmo : 1; } return fatCache[k]; };
+  const demandaPeriodo = (g, iniIso, dias) => { let tot = 0, rest = dias; let d = new Date(iniIso + 'T12:00:00'); let guarda = 0;
+    while (rest > 0 && guarda++ < 60) { const y = d.getFullYear(), mm = d.getMonth() + 1, dm = new Date(y, mm, 0).getDate(); const ate = Math.min(rest, dm - d.getDate() + 1); tot += g * fatorMes(y, mm) * ate / dm; rest -= ate; d = new Date(y, mm, 1, 12); } return tot; };
+  const somaDias = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return fmtDate_(d); };
+  const hojeIso = ctx.hoje, horDias = Math.round(H * 30.44);
+  let metaH = 0, nMeta = 0; const ch = new Date(somaDias(hojeIso, LEAD) + 'T12:00:00');
+  for (let i = 0; i < H; i++) { const d = new Date(ch.getFullYear(), ch.getMonth() + i, 1); const x = metaDe_(ctx, d.getFullYear(), d.getMonth() + 1, 'Geral'); if (x) { metaH += x; nMeta++; } }
   const fator = metaH && ritmo ? metaH / (ritmo * nMeta) : 1;
   const linhas = Object.keys(m).map(k => {
     const o = m[k], p = prods[k] || {};
@@ -574,12 +582,16 @@ function analiseEstoque_(ctx, horizonte) {
     const lead = Number(p.Lead_Time_Dias || LEAD) / 30;
     const preco = o.q12 ? o.v12 / o.q12 : (o.qTot ? o.vTot / o.qTot : 0);
     const cobertura = giro ? o.disp / giro : (o.disp ? Infinity : 0);
-    const necessidade = giro * fator * (H + lead) + Math.max(giro * SEG, Number(p.Estoque_Minimo || 0));
+    const leadDias = Number(p.Lead_Time_Dias || LEAD), chegada = somaDias(hojeIso, leadDias);
+    const consumo = demandaPeriodo(giro, hojeIso, leadDias), estChegada = Math.max(0, o.disp - consumo);
+    const segUn = Math.max(giro * SEG, Number(p.Estoque_Minimo || 0));
+    const demandaH = demandaPeriodo(giro, chegada, horDias);
+    const necessidade = consumo + demandaH + segUn;
     const industrial = (p.Linha || '') === 'Industrial';
     // industrial (representação) é faturado pela Epson sob encomenda: não entra na sugestão de compra
     // uma única venda no período não justifica compra para estoque (trata como venda sob pedido)
     const esporadico = o.qBase <= 1 && o.disp <= 0 && !Number(p.Estoque_Minimo || 0);
-    const sugestao = industrial || esporadico ? 0 : Math.max(0, Math.ceil(necessidade - o.disp));
+    const sugestao = industrial || esporadico ? 0 : Math.max(0, Math.ceil(demandaH + segUn - estChegada));
     const diasSemVenda = o.ult ? diasEntre_(o.ult, ctx.corte || ctx.hoje) : 9999;
     let status = 'OK';
     if (industrial && o.disp <= 0) status = 'Sob encomenda';

@@ -2,7 +2,7 @@
  * Painel de Gestão de Vendas — Epson | Vinisul
  * Núcleo: estrutura da planilha, menu, web app e API de dados para o painel.
  */
-const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.1.1' };
+const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.1.2' };
 
 const SH = {
   BASE: 'Base_Vendas', IMP: 'Importacoes', GES: 'Gestores', VEN: 'Vendedores', MET: 'Metas',
@@ -233,7 +233,19 @@ function isTrue_(v) { return v === true || /^(true|sim|s|1|x|verdadeiro)$/i.test
 
 function cfg_(chave) {
   const r = readTable_(SH.CFG).find(x => x.Chave === chave);
-  return r ? String(r.Valor) : '';
+  if (r) return String(r.Valor);
+  const d = CFG_DEFAULT.find(x => x[0] === chave); // chave nova que ainda não está na aba Config
+  return d ? String(d[1]) : '';
+}
+
+/** Versões novas trazem chaves novas de configuração: inclui as que faltam na aba Config, com o valor padrão. */
+function garantirConfig_() {
+  const atuais = readTable_(SH.CFG).map(r => r.Chave);
+  const faltam = CFG_DEFAULT.filter(r => atuais.indexOf(r[0]) < 0);
+  if (!faltam.length) return;
+  const sh = sheet_(SH.CFG);
+  sh.getRange(sh.getLastRow() + 1, 1, faltam.length, 3).setValues(faltam);
+  inval_(SH.CFG);
 }
 
 function norm_(s) {
@@ -245,6 +257,7 @@ function norm_(s) {
 /** Carrega tudo o que o painel precisa em uma única chamada. */
 function getBootstrap() {
   try { garantirGatilhoAbertura_(); } catch (e) { /* sem permissão de gatilho para este usuário */ }
+  try { garantirConfig_(); } catch (e) { /* planilha só leitura */ }
   // versões novas trazem automações novas: inclui as que faltam sem mexer nas existentes
   const auts = readTable_(SH.AUT);
   if (auts.length) {

@@ -1135,10 +1135,20 @@ function analiseEstoque(){
   // fator da meta: meta dos próximos H meses ÷ ritmo atual
   const ritmo=soma(vEq.filter(naBase),v=>v.v)/P.base;
   const ff={ges:'',vend:'',uni:f.uni,uf:'',prod:'',lin:f.lin,cat:'',reg:f.reg};
-  const mesesH=[]; for(let i=1;i<=P.hor;i++){ const t=fimIdx+i; mesesH.push([Math.floor(t/12),t%12+1]); }
-  // só os meses que têm meta entram no fator (ex.: horizonte dez–fev com metas só a partir de jan)
-  let metaH=0, temMeta=false, nMeta=0; mesesH.forEach(([y,mm])=>{ const x=metaMes(y,mm,ff); if(x!=null){ metaH+=x; temMeta=true; nMeta++; } });
-  const fator=temMeta&&ritmo?metaH/(ritmo*nMeta):1;
+  // a conta parte de HOJE (não da data de corte): o pedido feito hoje só chega depois do prazo de reposição,
+  // então o que se vende até lá sai do estoque atual; a compra cobre o horizonte depois da chegada.
+  // Mês com meta: demanda = giro × (meta do mês ÷ ritmo). Mês sem meta (ex.: ano seguinte ainda sem cadastro): giro puro.
+  const hoje=hojeISO(), horDias=Math.round(P.hor*30.44);
+  const fatCache={}; const fatorMes=(y,mm)=>{ const k=y*12+mm; if(!(k in fatCache)){ const x=metaMes(y,mm,ff); fatCache[k]=x!=null&&ritmo?x/ritmo:1; } return fatCache[k]; };
+  const temMetaMes=(y,mm)=>metaMes(y,mm,ff)!=null;
+  /** unidades vendidas de um modelo com giro g entre a data ini e ini+dias (rateio por dia dentro de cada mês) */
+  const demandaPeriodo=(g,ini,dias)=>{ let tot=0, rest=dias, d=new Date(ini+'T12:00:00'), g2=0; if(isNaN(d)) return 0; while(rest>0&&g2++<60){ const y=d.getFullYear(), mm=d.getMonth()+1, dm=new Date(y,mm,0).getDate(); const ate=Math.min(rest,dm-d.getDate()+1); tot+=g*fatorMes(y,mm)*ate/dm; rest-=ate; d=new Date(y,mm,1,12); } return tot; };
+  const chegadaPadrao=addDias(hoje,P.lead);
+  const mesesH=[]; { let d=new Date(chegadaPadrao+'T12:00:00'); d.setDate(1); for(let i=0;i<P.hor;i++){ mesesH.push([d.getFullYear(),d.getMonth()+1]); d.setMonth(d.getMonth()+1); } }
+  let metaH=0, nMeta=0; mesesH.forEach(([y,mm])=>{ const x=metaMes(y,mm,ff); if(x!=null){ metaH+=x; nMeta++; } });
+  const temMeta=nMeta>0, semMetaH=mesesH.filter(([y,mm])=>!temMetaMes(y,mm));
+  const fator=soma(mesesH,([y,mm])=>fatorMes(y,mm))/mesesH.length;
+  const mesAtual=[+hoje.slice(0,4),+hoje.slice(5,7)], diasMes=new Date(mesAtual[0],mesAtual[1],0).getDate(), restMes=diasMes-(+hoje.slice(8,10))+1;
   const metasMod={}; (S.boot.metas||[]).filter(x=>x.Nivel==='Modelo').forEach(x=>{ if(mesesH.some(([y,mm])=>+x.Ano===y&&+x.Mes===mm)){ const k=String(x.Nome).toUpperCase(); metasMod[k]=(metasMod[k]||0)+(+x.Meta_Qtd||0); } });
   // plano anual: metas do ano escolhido (valor por mês → fator e sazonalidade; ou unidades por modelo)
   const anoM=P.anoMeta||c.y+1, iniAno=anoM*12, idxMes=t=>[Math.floor(t/12),t%12+1];
@@ -1157,10 +1167,14 @@ function analiseEstoque(){
     const industrial=(p.Linha||'Transacional')==='Industrial';
     const cobertura=giro?o.disp/giro:(o.disp?Infinity:0);
     const metaQtd=metasMod[o.modelo];
-    const demanda=metaQtd!=null?metaQtd:giro*fator*P.hor;
-    const necessidade=demanda+giro*fator*lead+Math.max(giro*P.seg,+p.Estoque_Minimo||0);
+    const leadDias=+p.Lead_Time_Dias||P.lead, chegada=addDias(hoje,leadDias);
+    const consumoAteChegada=demandaPeriodo(giro,hoje,leadDias), estChegada=Math.max(0,o.disp-consumoAteChegada);
+    const demanda=metaQtd!=null?metaQtd:demandaPeriodo(giro,chegada,horDias);
+    const segUn=Math.max(giro*P.seg,+p.Estoque_Minimo||0);
+    const necessidade=consumoAteChegada+demanda+segUn;
+    const restoMes=demandaPeriodo(giro,hoje,restMes); // o que ainda se vende neste mês: só o estoque atual atende
     const esporadico=o.qBase<=1 && o.disp<=0 && !(+p.Estoque_Minimo) && metaQtd==null;
-    const sugestao=industrial||esporadico?0:Math.max(0,Math.ceil(necessidade-o.disp));
+    const sugestao=industrial||esporadico?0:Math.max(0,Math.ceil(demanda+segUn-estChegada));
     const dsv=o.ult?diasEntre(o.ult,S.corte):9999;
     let status='OK';
     if(industrial && o.disp<=0) status='Sob encomenda';
@@ -1175,7 +1189,7 @@ function analiseEstoque(){
     let ano=null;
     const mensalAno = modAno[o.modelo] ? modAno[o.modelo] : (fatorAno!=null ? perfilAno.map(pf=>giro*fatorAno*12*pf) : null);
     if(mensalAno && !industrial){
-      const antes=mesesAntes.map(()=>giro*fator);
+      const antes=mesesAntes.map(([yy,mm])=>giro*fatorMes(yy,mm));
       const serie=antes.concat(mensalAno), rotulos=mesesAntes.concat([...Array(12)].map((_,i)=>[anoM,i+1]));
       const segUn=Math.max((soma(mensalAno)/12)*P.seg,+p.Estoque_Minimo||0);
       let acum=0, acaba=-1; serie.forEach((d,i)=>{ acum+=d; if(acaba<0 && o.disp-acum<segUn) acaba=i; });
@@ -1185,7 +1199,7 @@ function analiseEstoque(){
       if(acaba>=0){ const [ya,ma]=rotulos.at(acaba); const tPed=ya*12+ma-1-Math.ceil(lead); pedirAte=tPed<=fimIdx+1?'agora':MES[tPed%12]+'/'+String(Math.floor(tPed/12)).slice(2); }
       ano={demanda:demandaAno, antes:soma(antes), comprar, valor:comprar*(custo||preco), acabaEm:acaba>=0?MES[rotulos.at(acaba)[1]-1]+'/'+String(rotulos.at(acaba)[0]).slice(2):null, pedirAte, porModelo:!!modAno[o.modelo]};
     }
-    return {...o, linha:p.Linha||'Transacional', descricao:p.Descricao||o.descricao, giro, lead, preco, custo, cobertura, demanda, metaQtd, necessidade, sugestao, status, dsv,
+    return {...o, linha:p.Linha||'Transacional', descricao:p.Descricao||o.descricao, giro, lead, preco, custo, cobertura, demanda, metaQtd, necessidade, sugestao, status, dsv, chegada, estChegada, consumoAteChegada, restoMes,
       valorSugestao:sugestao*(custo||preco), valorDisp:o.disp*preco, ano};
   }).filter(Boolean).sort((a,b)=>(ST_ORDEM[a.status]-ST_ORDEM[b.status])||b.giro-a.giro);
   // transferências: filial com sobra → filial que vende e está sem estoque
@@ -1205,7 +1219,7 @@ function analiseEstoque(){
   const planoAno={ano:anoM, temMeta:temMetaAno||temMetaModAno, metaValor:metaAnoValor, porModelo:temMetaModAno, fatorAno, mesesAntes,
     demandaUn:soma(comAno,x=>x.ano.demanda), comprarUn:soma(comAno,x=>x.ano.comprar), comprarValor:soma(comAno,x=>x.ano.valor),
     dispUn:soma(comAno,x=>x.disp), modelosComprar:comAno.filter(x=>x.ano.comprar>0).length, modelosSemCompra:comAno.filter(x=>x.ano.comprar===0).length};
-  return {posicao:est.posicao, historico:est.historico||[], P, fator, temMeta, metaH, ritmo, mesesH, modelos, transf, tot, planoAno};
+  return {posicao:est.posicao, historico:est.historico||[], P, fator, temMeta, metaH, ritmo, mesesH, modelos, transf, tot, planoAno, hoje, chegadaPadrao, semMetaH, mesAtual, restMes};
 }
 
 function renderEstoque(){
@@ -1213,10 +1227,12 @@ function renderEstoque(){
   $('eLocais').innerHTML=locaisEstoque().map(l=>'<label class="row small" style="gap:6px;flex-direction:row"><input type="checkbox" style="width:auto" '+(P.locais.includes(l)?'checked':'')+' onchange="toggleLocal(\''+esc(l)+'\',this.checked)">'+esc(l.replace(/^EQ_/,'').replace(/_/g,' ').toLowerCase())+'</label>').join('')||'<span class="muted small">—</span>';
   const a=analiseEstoque();
   if(!a){ $('estInfo').innerHTML='Nenhuma posição de estoque importada. Vá em <a href="#" onclick="ir(\'importar\');return false">Importar dados</a> e envie a planilha de saldos.'; ['estKpis','estIns','tblEst','tblEstUni','tblTransf'].forEach(i=>$(i).innerHTML=''); chart('chEst',{type:'bar',data:{labels:[],datasets:[]}}); return; }
-  const mesesTxt=a.mesesH.map(([y,mm])=>MES[mm-1]).join(', ');
-  $('estInfo').innerHTML='Estoque de <b>'+dtbr(a.posicao)+'</b> • giro médio dos últimos <b>'+P.base+' meses fechados</b> até '+dtbr(S.corte)+' • horizonte: <b>'+mesesTxt+'</b>'+
-    (a.temMeta?' • demanda ajustada à meta ('+brlC(a.metaH)+' ÷ ritmo atual de '+brlC(a.ritmo*P.hor)+' = ×'+a.fator.toFixed(2).replace('.',',')+')':' • sem meta cadastrada para o horizonte: demanda pelo ritmo atual')+
-    '. Filtros de unidade, linha e produto valem aqui; gestor, vendedor e período não.';
+  const mesesTxt=a.mesesH.map(([y,mm])=>MES[mm-1]+'/'+String(y).slice(2)).join(', ');
+  const nomeMesAtual=MES_LONGO[a.mesAtual[1]-1].toLowerCase();
+  $('estInfo').innerHTML='Hoje é <b>'+dtbr(a.hoje)+'</b>: um pedido feito hoje chega por volta de <b>'+dtbr(a.chegadaPadrao)+'</b> (prazo de '+P.lead+' dias). Até lá — incluindo o que falta de '+nomeMesAtual+' — as vendas saem do <b>estoque atual</b>; a compra cobre <b>'+mesesTxt+'</b>. '+
+    (a.semMetaH.length===a.mesesH.length?'<b>Esses meses ainda não têm meta cadastrada</b>: a demanda segue o ritmo atual. Cadastre as metas de '+a.mesesH[0][0]+' em Metas & projeção para a compra seguir a meta.':
+     a.semMetaH.length?'Meses sem meta ('+a.semMetaH.map(([y,mm])=>MES[mm-1]).join(', ')+') seguem o ritmo atual; os demais seguem a meta.':'Demanda ajustada à meta de cada mês (×'+a.fator.toFixed(2).replace('.',',')+' sobre o ritmo atual).')+
+    ' Giro dos últimos '+P.base+' meses fechados até '+dtbr(S.corte)+' • estoque de '+dtbr(a.posicao)+'. Filtros de unidade, linha e produto valem aqui.';
   const by=s=>a.modelos.filter(x=>x.status===s);
   const rup=by('Ruptura'), ris=by('Risco'), exc=by('Excesso'), sem=by('Sem giro');
   const cobMed=a.tot.giro?a.tot.disp/a.tot.giro:0;
@@ -1226,7 +1242,8 @@ function renderEstoque(){
     kpiHTML('Estoque × demanda '+P.hor+'m',pct(a.tot.coberturaDemanda,0),'precisa vender ~'+num(Math.round(a.tot.demandaUn))+' un ('+brlC(a.tot.demandaValor)+')','<div class="bar"><i style="width:'+Math.min(100,a.tot.coberturaDemanda*100)+'%;background:'+(a.tot.coberturaDemanda>=0.95?C('good'):C('s4'))+'"></i></div>')+
     kpiHTML('Ruptura • risco','<span style="color:var(--bad)">'+rup.length+'</span> • <span style="color:var(--warn)">'+ris.length+'</span>','modelos que vendem e vão faltar')+
     kpiHTML('Excesso • sem giro',exc.length+' • '+sem.length,'~'+brlC(a.tot.paradoValor)+' acima do necessário')+
-    kpiHTML('Comprar agora ('+P.hor+'m)',num(a.tot.sugestao)+' un',brlC(a.tot.valorSugestao)+(soma(a.modelos,x=>x.custo)?' (custo/preço)':' a preço de venda'))+
+    kpiHTML('Comprar agora ('+P.hor+'m)',num(a.tot.sugestao)+' un',brlC(a.tot.valorSugestao)+(soma(a.modelos,x=>x.custo)?' (custo/preço)':' a preço de venda')+' • chega ~'+dtbr(a.chegadaPadrao).slice(0,5)+' e cobre '+MES[a.mesesH[0][1]-1]+'–'+MES[a.mesesH[a.mesesH.length-1][1]-1]+(a.semMetaH.length?' (sem meta: pelo ritmo)':''))+
+    kpiHTML('Resto de '+MES_LONGO[a.mesAtual[1]-1].toLowerCase(),'~'+num(Math.round(soma(a.modelos.filter(x=>x.linha!=='Industrial'),x=>x.restoMes)))+' un','faltam '+a.restMes+' dias no mês: atendido pelo estoque atual ('+num(a.tot.disp)+' un) — compra feita hoje não chega a tempo')+
     (a.planoAno.temMeta ? kpiHTML('Metas '+a.planoAno.ano+' × estoque',num(a.planoAno.comprarUn)+' un a comprar','meta pede ~'+num(Math.round(a.planoAno.demandaUn))+' un no ano • há '+num(a.planoAno.dispUn)+' • '+brlC(a.planoAno.comprarValor))
       : kpiHTML('Metas '+a.planoAno.ano+' × estoque','—','<a href="#" onclick="ir(\'metas\');return false">Cadastre as metas de '+a.planoAno.ano+'</a> para ver o que comprar no ano'));
 
@@ -2113,7 +2130,8 @@ const EXPLICA = [
   {g:'Estoque', r:/estoque . demanda/i, n:'Estoque × demanda', o:'Quanto da venda esperada nos próximos meses o estoque atual consegue atender.', c:'Para cada modelo, o menor valor entre disponível e demanda do horizonte, em reais, somado e dividido pela demanda total em reais.', u:'Abaixo de 100% significa que, sem comprar, vai faltar produto para vender o esperado.'},
   {g:'Estoque', r:/^ruptura . risco/i, n:'Ruptura • risco', o:'Quantos modelos já faltam (ruptura) e quantos vão faltar antes da reposição chegar (risco).', c:'Ruptura = modelo que vende e está com disponível zero. Risco = cobertura menor que o prazo de reposição + estoque de segurança.', u:'São os primeiros da lista de compra. Veja também as transferências entre filiais.'},
   {g:'Estoque', r:/^excesso . sem giro/i, n:'Excesso • sem giro', o:'Modelos com estoque acima do necessário e o valor parado.', c:'Excesso = cobertura acima do limite (padrão 6 meses). Sem giro = tem estoque e não vende há mais de 90 dias. Valor = unidades acima do limite × preço médio.', u:'Segure compras desses modelos e pense em campanha, demonstração ou transferência.'},
-  {g:'Estoque', r:/^comprar agora|^sugest[aã]o de compra/i, n:'Comprar agora', o:'Quantas unidades comprar hoje para atender o horizonte de compra sem faltar.', c:'Por modelo: demanda do horizonte + giro durante o prazo de reposição + estoque de segurança − disponível, arredondado para cima. Valor = unidades × custo (ou preço médio de venda, se o custo não estiver cadastrado).', u:'Cadastre custo e prazo de reposição em Cadastros › Produtos para o número ficar mais preciso.'},
+  {g:'Estoque', r:/^resto de /i, n:'Resto do mês', o:'Quantas máquinas ainda devem ser vendidas até o fim do mês atual.', c:'Giro × (meta do mês ÷ ritmo) × dias que faltam ÷ dias do mês, somado por modelo (sem industrial).', u:'Um pedido feito hoje não chega neste mês: o que falta vender sai do estoque atual ou de transferência entre filiais.'},
+  {g:'Estoque', r:/^comprar agora|^sugest[aã]o de compra/i, n:'Comprar agora', o:'Quantas unidades pedir hoje para não faltar depois que o pedido chegar.', c:'A conta parte de hoje. 1) Chegada = hoje + prazo de reposição do modelo. 2) Até a chegada (inclusive o resto do mês atual) as vendas saem do estoque atual: estoque na chegada = disponível − vendas previstas até lá (nunca abaixo de zero). 3) Comprar = demanda do horizonte depois da chegada + estoque de segurança − estoque na chegada, arredondado para cima. A demanda de cada mês é o giro × (meta do mês ÷ ritmo atual); mês sem meta cadastrada usa o giro puro.', u:'Em dezembro, com metas só até dezembro, a compra cobre jan–mar pelo ritmo atual. Cadastre as metas do ano seguinte para a compra seguir a meta. Industrial é sob encomenda e não entra.'},
   {g:'Estoque', r:/^metas \d{4} . estoque|plano anual/i, n:'Metas do ano × estoque', o:'Quantas máquinas a meta do ano exige e quanto precisa comprar ao longo do ano.', c:'Meta do ano em reais ÷ ritmo atual = fator da meta. Demanda do modelo no ano = giro × fator × 12, distribuída pela sazonalidade das metas mensais (ou a meta em unidades do modelo, se cadastrada). Comprar = demanda até dezembro + segurança − disponível.', u:'Na tabela, "Acaba em" mostra o mês em que o estoque do modelo termina e "Pedir até" o mês limite para fazer o pedido, descontado o prazo de reposição.'},
   // gráficos e tabelas
   {g:'Gráficos', r:/^faturamento mensal/i, n:'Faturamento mensal × meta', o:'Faturamento de cada mês, separado por linha, contra a meta do mês.', c:'Barras empilhadas: azul = transacional, verde = industrial. Linha laranja = meta mensal cadastrada.', u:'Passe o mouse sobre o mês para ver o total e o atingimento.'},
