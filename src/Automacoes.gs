@@ -134,6 +134,12 @@ function soma_(arr, fn) { return arr.reduce((s, x) => s + (fn ? fn(x) : x), 0); 
 function vendasPeriodo_(ctx, de, ate) { return ctx.vendas.filter(v => v[0] >= de && v[0] <= ate); }
 
 function metaDe_(ctx, ano, mes, nivel, nome) {
+  // metas por filial e trimestre (quando cadastradas) definem a meta geral e por linha: cada mês = trimestre ÷ 3
+  if (nivel === 'Geral' || nivel === 'Linha') {
+    ctx.mf = ctx.mf || readTable_(SH.MF);
+    const mf = ctx.mf.filter(r => Number(r.Ano) === ano && (nivel === 'Geral' || r.Linha === nome));
+    if (mf.length) return soma_(mf, r => (Number(r['T' + Math.ceil(mes / 3)]) || 0) / 3);
+  }
   const ms = ctx.metas.filter(m => Number(m.Ano) === ano && Number(m.Mes) === mes);
   if (nivel === 'Geral') {
     const g = ms.filter(m => m.Nivel === 'Geral');

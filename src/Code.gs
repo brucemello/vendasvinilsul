@@ -7,7 +7,7 @@ const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.0.0' };
 const SH = {
   BASE: 'Base_Vendas', IMP: 'Importacoes', GES: 'Gestores', VEN: 'Vendedores', MET: 'Metas',
   AUT: 'Automacoes', LOG: 'Log_Disparos', IA: 'Historico_IA', CFG: 'Config',
-  EST: 'Estoque', PROD: 'Produtos', UNI: 'Unidades'
+  EST: 'Estoque', PROD: 'Produtos', UNI: 'Unidades', MF: 'Metas_Filial'
 };
 
 const HDR = {
@@ -25,7 +25,9 @@ const HDR = {
   Config: ['Chave', 'Valor', 'Descricao'],
   Estoque: ['Data_Posicao', 'Empresa', 'Unidade', 'Local', 'Localizacao', 'Codigo', 'Descricao', 'Modelo', 'Saldo', 'Importacao_ID'],
   Produtos: ['Modelo', 'Descricao', 'Linha', 'Categoria', 'Custo_Unitario', 'Lead_Time_Dias', 'Estoque_Minimo', 'Ativo', 'Observacao'],
-  Unidades: ['Codigo_Estoque', 'Cidade', 'Unidade_Venda', 'Observacao']
+  Unidades: ['Codigo_Estoque', 'Cidade', 'Unidade_Venda', 'Observacao'],
+  // metas por filial (regional) e trimestre, separadas por linha; Unidades = unidades de venda da regional (separadas por ;)
+  Metas_Filial: ['Ano', 'Linha', 'Regional', 'Unidades', 'T1', 'T2', 'T3', 'T4', 'Total', 'Atualizado_Em']
 };
 
 /** Códigos de filial do estoque sem número no nome da unidade de venda (ex.: VS-SP). */
@@ -233,6 +235,7 @@ function getBootstrap() {
     logs: readTable_(SH.LOG).reverse().slice(0, 100),
     historicoIA: readTable_(SH.IA).reverse().slice(0, 30),
     estoque: lerEstoque_(),
+    metasFilial: readTable_(SH.MF),
     produtos: readTable_(SH.PROD),
     unidades: readTable_(SH.UNI),
     config: getConfigPublica_(),
@@ -312,6 +315,24 @@ function salvarMetas(ano, nivel, linhas) {
     writeTable_(SH.MET, tudo);
   } finally { lock.releaseLock(); }
   return readTable_(SH.MET);
+}
+
+/** Substitui as metas por filial e trimestre de um ano (as duas linhas). */
+function salvarMetasFilial(ano, linhas) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const agora = fmtDT_(new Date());
+    const outras = readTable_(SH.MF).filter(r => Number(r.Ano) !== Number(ano));
+    const novas = linhas.filter(r => String(r.Regional || '').trim()).map(r => {
+      const t = [1, 2, 3, 4].map(q => Math.round((Number(r['T' + q]) || 0) * 100) / 100);
+      return { Ano: Number(ano), Linha: r.Linha, Regional: String(r.Regional).trim().toUpperCase(), Unidades: String(r.Unidades || '').trim(),
+        T1: t[0], T2: t[1], T3: t[2], T4: t[3], Total: t.reduce((a, b) => a + b, 0), Atualizado_Em: agora };
+    });
+    writeTable_(SH.MF, outras.concat(novas).sort((a, b) => a.Ano - b.Ano || String(a.Linha).localeCompare(b.Linha)));
+    const sh = sheet_(SH.MF);
+    if (sh.getLastRow() > 1) sh.getRange(2, 5, sh.getLastRow() - 1, 5).setNumberFormat('R$ #,##0.00');
+  } finally { lock.releaseLock(); }
+  return readTable_(SH.MF);
 }
 
 /** Adiciona ao cadastro vendedores e gestores que aparecem na base e ainda não existem. */
