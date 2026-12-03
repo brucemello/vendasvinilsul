@@ -2,7 +2,7 @@
  * Painel de Gestão de Vendas — Epson | Vinisul
  * Núcleo: estrutura da planilha, menu, web app e API de dados para o painel.
  */
-const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.2.4' };
+const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.3.0' };
 
 const SH = {
   BASE: 'Base_Vendas', IMP: 'Importacoes', GES: 'Gestores', VEN: 'Vendedores', MET: 'Metas',
@@ -60,7 +60,9 @@ const CFG_DEFAULT = [
   ['LEAD_TIME_PADRAO', '45', 'Prazo padrão de reposição (dias) quando o produto não tem um'],
   ['MODELOS_INDUSTRIAIS', 'V4000; V7000; F11070; F11070H; F20070; F20070H; F3070; ML8000; MONNALISA', 'Modelos sempre tratados como linha Industrial (separe por ;). A linha definida à mão em Cadastros › Produtos tem prioridade'],
   ['FUNIL_PROBABILIDADES', 'Prospecção=10; Levantamento=20; Orçamento=30; Proposta=40; Negociação=60; Reserva=70; Aguardando documentos=80; Análise financeira=85; Emissão do contrato=90', 'Chance de fechamento (%) de cada fase do funil, usada no pipeline ponderado'],
-  ['FUNIL_DIAS_SEM_ATIVIDADE', '7', 'Dias sem atividade para marcar uma oportunidade do mês como parada']
+  ['FUNIL_DIAS_SEM_ATIVIDADE', '7', 'Dias sem atividade para marcar uma oportunidade do mês como parada'],
+  ['FUNIL_FASES_ESTOQUE', 'Proposta; Negociação; Análise financeira; Emissão do contrato; Assinatura', 'Fases do funil que contam na demanda do estoque (compra pelo funil)'],
+  ['FUNIL_FASES_ESTOQUE', 'Proposta; Negociação; Análise financeira; Emissão do contrato; Assinatura', 'Fases do funil que contam na demanda do estoque (compra pelo funil)']
 ];
 
 // ---------------------------------------------------------------- Menu / Web App

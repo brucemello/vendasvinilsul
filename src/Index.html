@@ -236,8 +236,8 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
     <section class="page on" id="p-geral">
       <div class="grid g-kpi" id="kpis"></div>
       <div class="grid g-21 mt">
-        <div class="card"><div class="card-h"><div><h3>Faturamento mensal × meta</h3><div class="hint">Barras empilhadas por linha • linha laranja: meta cadastrada</div></div></div>
-          <div class="legend"><span><i style="background:var(--s1)"></i>Transacional</span><span><i style="background:var(--s3)"></i>Industrial</span><span><i style="background:var(--s2)"></i>Meta</span></div>
+        <div class="card"><div class="card-h"><div><h3>Faturamento mensal × meta</h3><div class="hint">Barras empilhadas por linha • linha amarela: meta transacional • linha rosa: meta industrial</div></div></div>
+          <div class="legend" id="legMensal"><span><i style="background:var(--s1)"></i>Transacional</span><span><i style="background:var(--s3)"></i>Industrial</span><span><i style="background:#e6b800"></i>Meta transacional</span><span><i style="background:#e07ad8"></i>Meta industrial</span></div>
           <div class="chart-box tall"><canvas id="chMensal"></canvas></div></div>
         <div class="card"><h3>Insights automáticos</h3><div class="hint">Gerados a partir dos filtros ativos</div><div class="ins" id="insights"></div></div>
       </div>
@@ -424,10 +424,15 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
         <label>Vendedor<select id="fpVend"></select></label>
         <label>Marca<select id="fpMarca"></select></label>
         <label>Origem<select id="fpOrig"></select></label>
+        <label>Fase<select id="fpFaseSel"></select></label>
         <label>Itens<select id="fpCat"><option value="Equipamento">Só máquinas</option><option value="">Máquinas + acessórios</option></select></label>
         <div class="sp"></div><button class="btn ghost sm" onclick="limparFiltrosFunil()">Limpar</button>
       </div>
       <div class="grid g-kpi mt" id="fpKpis"></div>
+      <div class="card mt" id="mfuCard"><div class="card-h"><div><h3>Quanto funil preciso para bater a meta</h3><div class="hint">Falta vender ÷ ticket médio das ganhas = vendas necessárias; ÷ taxa de conversão = oportunidades (todas as fases) que precisam estar no funil fechando até o fim do período. Use os filtros acima para ver por vendedor, gestor ou regional.</div></div>
+        <div class="row"><label class="small muted" style="display:flex;gap:6px;align-items:center;flex-direction:row">Período<select id="mfuPer" onchange="renderMetaFunil()"><option value="mes">Este mês</option><option value="ano">Meta do ano</option><option value="prox">Próximo ano</option></select></label><button class="btn sm" onclick="baixarInfo('cvMetaFunil','Funil_necessario_'+($('fpVend').value||'time'))">⬇ Baixar imagem</button><button class="btn sm" onclick="exportarCSV('metafunil')">⬇ CSV</button></div></div>
+        <canvas id="cvMetaFunil" class="mt" style="border-radius:12px;border:1px solid var(--line)"></canvas>
+        <h3 class="mt" style="font-size:14px">Por vendedor</h3><div class="hint">Sem meta cadastrada para o vendedor, a meta do time é rateada pela participação dele nas vendas dos últimos 12 meses. Conversão "time" = vendedor com menos de 5 oportunidades fechadas.</div><div class="tbl-wrap" id="mfuTbl"></div></div>
       <div class="grid g-21 mt">
         <div class="card"><h3>Funil por fase</h3><div class="hint">Oportunidades abertas por etapa (valor) • passe o mouse para ver quantidade e ponderado • clique numa fase para ver as oportunidades</div><div class="chart-box tall"><canvas id="chFunil"></canvas></div></div>
         <div class="card"><h3>Insights do funil</h3><div class="hint">Gerados com os filtros acima</div><div class="ins" id="fpIns"></div></div>
@@ -445,6 +450,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
         <div class="card"><h3>Por regional e unidade</h3><div class="hint">Regional pelas metas por filial</div><div class="tbl-wrap" id="fpRegTbl"></div></div>
         <div class="card"><h3>Por origem da oportunidade</h3><div class="hint">De onde vêm os negócios e quanto cada origem converte</div><div class="tbl-wrap" id="fpOrigTbl"></div></div>
       </div>
+      <div class="card mt"><h3>Por fase</h3><div class="hint">Oportunidades abertas em cada fase • clique na fase para listar as oportunidades</div><div class="tbl-wrap" id="fpFaseTbl"></div></div>
       <div class="card mt"><h3>Por volume (modelo)</h3><div class="hint">Unidades abertas, ganhas e perdidas por modelo • estoque disponível na última posição — ajuda a ver se o funil vai consumir o estoque</div><div class="tbl-wrap" id="fpModTbl"></div></div>
       <div class="card mt"><div class="card-h"><div><h3 id="fpOppTit">Oportunidades para cobrar</h3><div class="hint">Abertas, ordenadas por valor • atrasadas em vermelho</div></div>
         <div class="row"><input type="text" id="fpBusca" placeholder="Buscar cliente, vendedor, modelo…" oninput="renderOppsFunil()"><button class="btn sm" onclick="exportarCSV('funilopps')">⬇ Exportar CSV</button></div></div>
@@ -459,11 +465,14 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
         <label>Gestor<select id="fmGes"></select></label>
         <label>Vendedor<select id="fmVend"></select></label>
         <label>Regional<select id="fmReg"></select></label>
+        <label>Fase<select id="fmFase"></select></label>
         <label>Acordado<select id="fmComp"><option value="">Todos</option><option value="-">A alinhar</option><option>Commit</option><option>Provável</option><option>Upside</option><option>Adiada</option><option>Perdida</option></select></label>
         <label>Valor<select id="fmVal"><option value="tot">Oportunidade inteira</option><option value="maq">Só máquinas</option></select></label>
         <div class="sp"></div><button class="btn ghost sm" onclick="limparFiltrosFech()">Limpar</button>
       </div>
       <div class="grid g-kpi mt" id="fmKpis"></div>
+      <div class="card mt"><div class="card-h"><div><h3>Dá para bater a meta do mês?</h3><div class="hint">Quantas das oportunidades do mês precisam virar venda, pela conversão e ticket históricos do funil. Filtre por vendedor para levar para a conversa.</div></div><button class="btn sm" onclick="baixarInfo('cvMetaFech','Fechamento_mes_'+($('fmVend').value||'time'))">⬇ Baixar imagem</button></div>
+        <canvas id="cvMetaFech" class="mt" style="border-radius:12px;border:1px solid var(--line)"></canvas></div>
       <div class="grid g-21 mt">
         <div class="card"><h3>Por vendedor × acordado</h3><div class="hint">Valor das oportunidades do mês empilhado pelo que foi combinado</div>
           <div class="legend" id="fmLeg"></div><div class="chart-box tall"><canvas id="chFmVend"></canvas></div></div>
@@ -525,6 +534,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
           <label style="grid-column:1/-1">Modelos industriais (separe por ;)<input type="text" id="cMODELOS_INDUSTRIAIS" placeholder="V4000; V7000; F11070; …"></label>
           <label style="grid-column:1/-1">Chance de fechamento por fase (%)<input type="text" id="cFUNIL_PROBABILIDADES"></label>
           <label>Oportunidade parada após (dias sem atividade)<input type="number" id="cFUNIL_DIAS_SEM_ATIVIDADE"></label>
+          <label style="grid-column:1/-1">Fases que contam na demanda do estoque (separe por ;)<input type="text" id="cFUNIL_FASES_ESTOQUE"></label>
         </div>
         <div class="row mt"><button class="btn pri" onclick="salvarConfigGeral()">💾 Salvar</button></div></div>
       <div class="card mt"><h3>Integração Gemini</h3><div class="hint">Crie a chave em aistudio.google.com › Get API key. Ela fica guardada nas propriedades do script, nunca na planilha.</div>
@@ -789,11 +799,15 @@ function renderGeral(){
   const meses=[]; for(let m=f.de;m<=f.ate;m++) meses.push(m);
   const pmT=meses.map(m=>soma(vs.filter(v=>v.m===m&&v.lin==='Transacional'),v=>v.v));
   const pmI=meses.map(m=>soma(vs.filter(v=>v.m===m&&v.lin==='Industrial'),v=>v.v));
-  const mm=meses.map(m=>metaMes(f.ano,m));
-  chart('chMensal',{type:'bar',data:{labels:meses.map(m=>MES[m-1]),datasets:[
-    {type:'line',label:'Meta',data:mm,borderColor:C('s2'),backgroundColor:C('s2'),borderWidth:2,pointRadius:4,pointBackgroundColor:'#fff',pointBorderWidth:2,spanGaps:true,order:0},
+  // meta separada por linha: amarela = transacional, rosa = industrial (sem meta por linha, mostra a meta total)
+  const mT=meses.map(m=>f.lin&&f.lin!=='Transacional'?null:metaMes(f.ano,m,{...f,lin:'Transacional'}));
+  const mI=meses.map(m=>f.lin&&f.lin!=='Industrial'?null:metaMes(f.ano,m,{...f,lin:'Industrial'}));
+  const porLinha=mT.some(x=>x!=null)||mI.some(x=>x!=null), mm=porLinha?[]:meses.map(m=>metaMes(f.ano,m));
+  const lnMeta=(label,data,cor)=>({type:'line',label,data,stack:'meta_'+label,borderColor:cor,backgroundColor:cor,borderWidth:2.5,pointRadius:4,pointBackgroundColor:'#fff',pointBorderWidth:2,spanGaps:true,order:0});
+  $('legMensal').innerHTML='<span><i style="background:var(--s1)"></i>Transacional</span><span><i style="background:var(--s3)"></i>Industrial</span>'+(porLinha?(mT.some(x=>x!=null)?'<span><i style="background:#e6b800"></i>Meta transacional</span>':'')+(mI.some(x=>x!=null)?'<span><i style="background:#e07ad8"></i>Meta industrial</span>':''):'<span><i style="background:var(--s2)"></i>Meta</span>');
+  chart('chMensal',{type:'bar',data:{labels:meses.map(m=>MES[m-1]),datasets:(porLinha?[lnMeta('Meta transacional',mT,'#e6b800'),lnMeta('Meta industrial',mI,'#e07ad8')]:[lnMeta('Meta',mm,C('s2'))]).concat([
     {label:'Transacional',data:pmT,backgroundColor:C('s1'),borderRadius:0,maxBarThickness:42,order:1,stack:'f'},
-    {label:'Industrial',data:pmI,backgroundColor:C('s3'),borderRadius:{topLeft:4,topRight:4},maxBarThickness:42,order:1,stack:'f',borderColor:'#fff',borderWidth:{top:2,bottom:0,left:0,right:0}}]},
+    {label:'Industrial',data:pmI,backgroundColor:C('s3'),borderRadius:{topLeft:4,topRight:4},maxBarThickness:42,order:1,stack:'f',borderColor:'#fff',borderWidth:{top:2,bottom:0,left:0,right:0}}])},
     options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},scales:{y:{...eixoBRL,stacked:true},x:{stacked:true,grid:{display:false},border:{display:false}}},plugins:{tooltip:{callbacks:{label:c=>c.parsed.y?' '+c.dataset.label+': '+brl(c.parsed.y):null,afterBody:its=>{const tot=soma(its.filter(i=>i.dataset.label!=='Meta'),i=>i.parsed.y||0),m=its.find(i=>i.dataset.label==='Meta');return 'Total: '+brl(tot)+(m&&m.parsed.y?' • Atingimento: '+pct(tot/m.parsed.y):'');}}}}}});
 
   // acumulado
@@ -1152,7 +1166,7 @@ function analiseEstoque(){
   // funil: oportunidades abertas de cada modelo (unidades × chance da fase) que fecham até o fim da janela da compra
   const fimJanela=addDias(hoje,P.lead+horDias), fun={};
   const excl=S.funExcl||{};
-  (S.pipe||[]).forEach(r=>{ if(r.st!=='Aberta'||r.cat!=='Equipamento') return; if(f.uni&&r.uni!==f.uni) return; if(f.lin&&r.lin!==f.lin) return; if(excl[chaveFunItem(r)]) return;
+  (S.pipe||[]).forEach(r=>{ if(r.st!=='Aberta'||r.cat!=='Equipamento') return; if(f.uni&&r.uni!==f.uni) return; if(f.lin&&r.lin!==f.lin) return; if(excl[chaveFunItem(r)]) return; if(!faseNoEstoque(r.fase)) return;
     const k=String(r.mod||r.prod).toUpperCase(); if(modFiltro&&k!==modFiltro) return;
     const o=fun[k]=fun[k]||{q:0,pond:0,qJan:0,pondJan:0,v:0,fases:{},opps:[],desc:r.prod}; const pr=probFase(r.fase,r.st);
     o.q+=r.q; o.pond+=r.q*pr; o.v+=r.v; if(!r.fech||r.fech<=fimJanela){ o.qJan+=r.q; o.pondJan+=r.q*pr; } o.fases[r.fase]=(o.fases[r.fase]||0)+r.q; o.opps.push(r); });
@@ -1373,10 +1387,10 @@ function verFunilModelo(modelo){
     '<label class="small muted" style="display:flex;gap:6px;align-items:center;flex-direction:row">Fase '+selF('fase',fases.map(f=>[f,f]),'Todas')+'</label>'+
     ((F.per||F.vend||F.fase)?'<a href="#" class="small" onclick="S.fmod={per:\'\',vend:\'\',fase:\'\'};verFunilModelo(\''+mq+'\');return false">limpar filtros</a>':'')+
     '<span class="sp"></span><span class="small"><b>'+opsF.length+'</b> de '+todas.length+' oportunidades • <b>'+soma(opsF,r=>r.q)+'</b> un • ponderado <b>'+soma(opsF,r=>r.q*probFase(r.fase,r.st)).toFixed(1).replace('.',',')+'</b> un • <b>'+brlC(soma(opsF,r=>r.v))+'</b></span></div>';
-  const linhas=opsF.map(r=>{ const k=chaveFunItem(r), pr=probFase(r.fase,r.st), dentro=!r.fech||r.fech<=a.fimJanela, conta=!excl[k];
-    return '<tr'+(conta?'':' style="opacity:.45"')+'><td class="c"><input type="checkbox" style="width:auto" '+(conta?'checked':'')+' onchange="marcarFunil(\''+esc(k).replace(/'/g,"\\'")+'\',this.checked,\''+esc(modelo).replace(/'/g,"\\'")+'\')"></td><td style="max-width:260px"><b>'+esc(String(r.opp).split(' : ')[0])+'</b><div class="muted small">'+esc(r.uni)+' • '+esc(r.orig)+'</div></td><td>'+esc(r.vend)+'</td><td>'+esc(r.fase)+'</td><td class="n">'+pct(pr,0)+'</td><td class="c">'+(r.fech&&r.fech<hoje?'<span class="tag bad" title="data vencida">'+dtbr(r.fech)+'</span>':!dentro?'<span class="tag neu" title="fecha depois da janela da compra: não entra na conta">'+dtbr(r.fech)+'</span>':dtbr(r.fech))+'</td><td class="n">'+r.q+'</td><td class="n">'+(dentro&&conta?(r.q*pr).toFixed(2).replace('.',','):'—')+'</td><td class="n">'+brl(r.v)+'</td></tr>'; }).join('');
+  const linhas=opsF.map(r=>{ const k=chaveFunItem(r), pr=probFase(r.fase,r.st), fOk=faseNoEstoque(r.fase), dentro=(!r.fech||r.fech<=a.fimJanela)&&fOk, conta=!excl[k];
+    return '<tr'+(conta?'':' style="opacity:.45"')+'><td class="c"><input type="checkbox" style="width:auto" '+(conta?'checked':'')+' onchange="marcarFunil(\''+esc(k).replace(/'/g,"\\'")+'\',this.checked,\''+esc(modelo).replace(/'/g,"\\'")+'\')"></td><td style="max-width:260px"><b>'+esc(String(r.opp).split(' : ')[0])+'</b><div class="muted small">'+esc(r.uni)+' • '+esc(r.orig)+'</div></td><td>'+esc(r.vend)+'</td><td>'+esc(r.fase)+(fOk?'':' <span class="tag neu" title="fase fora da demanda do estoque (Configurações › Linhas e funil)">não conta</span>')+'</td><td class="n">'+pct(pr,0)+'</td><td class="c">'+(r.fech&&r.fech<hoje?'<span class="tag bad" title="data vencida">'+dtbr(r.fech)+'</span>':!dentro?'<span class="tag neu" title="fecha depois da janela da compra: não entra na conta">'+dtbr(r.fech)+'</span>':dtbr(r.fech))+'</td><td class="n">'+r.q+'</td><td class="n">'+(dentro&&conta?(r.q*pr).toFixed(2).replace('.',','):'—')+'</td><td class="n">'+brl(r.v)+'</td></tr>'; }).join('');
   const nEx=ops.filter(r=>excl[chaveFunItem(r)]).length;
-  $('modalBody').innerHTML='<div class="row" style="align-items:flex-start"><div><h3 style="margin:0">Funil do '+esc(modelo)+' '+(x?stTag(x.status):'')+'</h3><div class="muted small">Oportunidades abertas na foto do funil de '+dtbr((S.boot.pipeline||{}).foto)+'. Desmarque as que não vão acontecer: a compra pelo funil é recalculada na hora (vale enquanto o painel estiver aberto).</div></div><span class="sp"></span><button class="btn sm" onclick="fecharModal()">✕</button></div>'+
+  $('modalBody').innerHTML='<div class="row" style="align-items:flex-start"><div><h3 style="margin:0">Funil do '+esc(modelo)+' '+(x?stTag(x.status):'')+'</h3><div class="muted small">Oportunidades abertas na foto do funil de '+dtbr((S.boot.pipeline||{}).foto)+'. Para o estoque contam só as fases: '+esc(((S.boot.config||{}).FUNIL_FASES_ESTOQUE||'Proposta; Negociação; Análise financeira; Emissão do contrato; Assinatura'))+'. Desmarque as que não vão acontecer: a compra pelo funil é recalculada na hora (vale enquanto o painel estiver aberto).</div></div><span class="sp"></span><button class="btn sm" onclick="fecharModal()">✕</button></div>'+
     '<div class="grid g-kpi mt" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">'+
       kpiHTML('Funil ponderado',x?x.funJan.toFixed(1).replace('.',',')+' un':'0 un','fechando até '+dtbr(a.fimJanela)+(nEx?' • '+nEx+' desconsiderada(s)':''))+
       kpiHTML('Disponível',x?num(x.disp)+' un':'—','+ segurança '+seg.toFixed(1).replace('.',',')+' un')+
@@ -1721,7 +1735,7 @@ async function salvarCad(t){
 async function sincronizar(){ loading(true,'Sincronizando…'); try{ const r=await api('sincronizarEquipe'); S.boot.gestores=r.gestores; S.boot.vendedores=r.vendedores; S.cad.ges=r.gestores.map(x=>({...x})); S.cad.ven=r.vendedores.map(x=>({...x})); renderCadastros(); toast(r.vendedoresNovos+' vendedor(es) e '+r.gestoresNovos+' gestor(es) adicionados'); }catch(e){erro(e);} loading(false); }
 
 /* ---------- CONFIG */
-const CFG_CAMPOS=['EMPRESA','NOME_GESTORA','EMAIL_GESTORA','DIAS_ALERTA_SEM_VENDA','CRESCIMENTO_PADRAO','URL_PAINEL','ABRIR_PAINEL_AUTOMATICO','GEMINI_MODELO','ESTOQUE_LOCAIS_DISPONIVEIS','ESTOQUE_BASE_MESES','ESTOQUE_HORIZONTE_MESES','ESTOQUE_SEGURANCA_MESES','ESTOQUE_EXCESSO_MESES','LEAD_TIME_PADRAO','MODELOS_INDUSTRIAIS','FUNIL_PROBABILIDADES','FUNIL_DIAS_SEM_ATIVIDADE'];
+const CFG_CAMPOS=['EMPRESA','NOME_GESTORA','EMAIL_GESTORA','DIAS_ALERTA_SEM_VENDA','CRESCIMENTO_PADRAO','URL_PAINEL','ABRIR_PAINEL_AUTOMATICO','GEMINI_MODELO','ESTOQUE_LOCAIS_DISPONIVEIS','ESTOQUE_BASE_MESES','ESTOQUE_HORIZONTE_MESES','ESTOQUE_SEGURANCA_MESES','ESTOQUE_EXCESSO_MESES','LEAD_TIME_PADRAO','MODELOS_INDUSTRIAIS','FUNIL_PROBABILIDADES','FUNIL_DIAS_SEM_ATIVIDADE','FUNIL_FASES_ESTOQUE'];
 function preencherConfig(){ const c=S.boot.config; CFG_CAMPOS.forEach(k=>{ if($('c'+k)) $('c'+k).value=c[k]??''; }); if($('cABRIR_PAINEL_AUTOMATICO')&&!c.ABRIR_PAINEL_AUTOMATICO) $('cABRIR_PAINEL_AUTOMATICO').value='S'; $('keyStatus').innerHTML=c.geminiConfigurado?'<span class="tag good">✔ configurada</span>':'<span class="tag warn">não configurada</span>'; }
 async function salvarConfigGeral(){ const o={}; CFG_CAMPOS.filter(k=>k!=='GEMINI_MODELO').forEach(k=>o[k]=$('c'+k).value.trim()); S.paramsEst=null; S._probs=null; const mudouInd=String(o.MODELOS_INDUSTRIAIS||'')!==String(S.boot.config.MODELOS_INDUSTRIAIS||''); loading(true,'Salvando…'); try{ S.boot.config=await api('salvarConfig',o); if(mudouInd&&temGAS) setTimeout(recarregar,300); preencherConfig(); $('brandName').textContent=S.boot.config.EMPRESA; toast('Configurações salvas ✔'); }catch(e){erro(e);} loading(false); }
 async function salvarGemini(){ const o={GEMINI_MODELO:$('cGEMINI_MODELO').value.trim()||'gemini-3.6-flash'}; if($('cKey').value.trim()) o.GEMINI_API_KEY=$('cKey').value.trim(); loading(true,'Salvando…'); try{ S.boot.config=await api('salvarConfig',o); $('cKey').value=''; preencherConfig(); toast('Gemini configurado ✔'); }catch(e){erro(e);} loading(false); }
@@ -1736,6 +1750,7 @@ function exportarCSV(qual){
   if(qual==='ranking'){ cab=['Vendedor','Gestor','Unidade','Faturamento','% total','NFs','Ticket','Clientes','Meta','Atingimento','Ultima venda','Dias sem venda']; linhas=(S.ultRanking||[]).map(r=>[r.n,r.ges,r.uni,r.v.toFixed(2),(r.sh*100).toFixed(1),r.nf,r.tk.toFixed(2),r.cli,r.meta??'',r.at!=null?(r.at*100).toFixed(1):'',r.ult,r.dias>=999?'':r.dias]); }
   else if(qual==='estoqueuni'){ const M=S.ultMatriz||{unis:[],linhas:[]}; cab=['Modelo','Linha'].concat(M.unis.flatMap(u=>[u+' disponivel',u+' outros'])).concat(['Total disponivel','Total outros']); linhas=M.linhas.map(x=>[x.modelo,x.linha].concat(M.unis.flatMap(u=>[(x.porUni[u]||{}).disp||0,(x.porUni[u]||{}).outros||0])).concat([x.disp,x.outros])); }
   else if(qual==='estoque'){ cab=['Modelo','Descricao','Linha','Status','Giro mes','Vendidos base','Disponivel','Outros locais','Cobertura meses','Demanda horizonte','Comprar agora','Funil ponderado (un)','Funil aberto (un)','Comprar pelo funil','Leitura funil','Preco medio','Valor compra agora','Meta ano (un)','Comprar ate fim do ano','Acaba em','Pedir ate','Ultima venda']; linhas=(S.ultEstoque||[]).map(x=>[x.modelo,x.descricao,x.linha,x.status,x.giro.toFixed(2),x.qBase,x.disp,x.outros,isFinite(x.cobertura)?x.cobertura.toFixed(1):'',x.demanda.toFixed(1),x.sugestao,x.funJan.toFixed(1),x.funil?x.funil.q:0,x.sugestaoFunil,x.leituraFunil||'',x.preco.toFixed(2),x.valorSugestao.toFixed(2),x.ano?x.ano.demanda.toFixed(1):'',x.ano?x.ano.comprar:'',x.ano?x.ano.acabaEm||'':'',x.ano?x.ano.pedirAte||'':'',x.ult]); }
+  else if(qual==='metafunil'){ cab=['Vendedor','Meta','Rateio','Realizado','Falta','Conversao','Ticket','Oportunidades necessarias','Tem','Faltam gerar','Ponderado/falta']; linhas=(S.ultMetaFunilVend||[]).map(([v,x])=>[v,x.meta!=null?x.meta.toFixed(2):'',x.rateio?'sim':'',x.real.toFixed(2),x.gap!=null?x.gap.toFixed(2):'',x.conv!=null?(x.conv*100).toFixed(1):'',x.ticket?x.ticket.toFixed(2):'',x.oppsNec??'',x.tem,x.faltam??'',x.cob!=null?x.cob.toFixed(2):'']); }
   else if(qual==='funilvend'){ cab=['Vendedor','Abertas','Aberto','Ponderado','Atrasadas','Ganhas','Valor ganhas','Perdidas','Valor perdidas','Conversao valor','Ticket','Ciclo dias']; linhas=(S.ultFunilVend||[]).map(([k,s])=>[k,s.ab.length,s.vAb.toFixed(2),s.pond.toFixed(2),s.atras.length,s.ga.length,s.vGa.toFixed(2),s.pe.length,s.vPe.toFixed(2),s.conv!=null?(s.conv*100).toFixed(1):'',s.tk?s.tk.toFixed(2):'',s.ciclo!=null?Math.round(s.ciclo):'']); }
   else if(qual==='funilopps'){ cab=['Oportunidade','Vendedor','Gestor','Unidade','Regional','Maquinas','Fase','Chance','Fechamento','Dias atraso','Valor','Ponderado','Origem','Criada em']; linhas=(S.ultOppsLista||[]).map(o=>[o.opp,o.vend,o.ges,o.uni,o.reg,o.itens.join(', '),o.fase,(o.p*100).toFixed(0),o.fech,o.diasAtras||'',o.v.toFixed(2),o.pond.toFixed(2),o.orig,o.criado]); }
   else if(qual==='fechamento'){ cab=['Mes','Vendedor','Gestor','Oportunidade','Unidade','Maquinas','Fase','Fechamento','Valor','Valor maquinas','Ultima atividade','Acordado','Nova data','Proximo passo','Observacao','Confirmado','Enviado em']; linhas=(S.ultFech||[]).map(o=>{ const a=S.alin[chaveAlin(S.fm.mes,o.opp)]||{}; return [S.fm.mes,o.vend,o.ges,o.opp,o.uni,o.itens.join(', '),o.fase,o.fech,o.v.toFixed(2),o.maq.toFixed(2),o.ativ,a.Compromisso||'',String(a.Nova_Data||'').slice(0,10),a.Proximo_Passo||'',a.Comentario||'',isTrue(a.Confirmado)?'sim':'',a.Enviado_Em||'']; }); }
@@ -1778,17 +1793,17 @@ function agruparOpps(rows){
   const hoje=hojeISO();
   return [...m.values()].map(o=>{ o.p=probFase(o.fase,o.st); o.pond=o.v*o.p; o.atras=o.st==='Aberta'&&o.fech&&o.fech<hoje; o.diasAtras=o.atras?diasEntre(o.fech,hoje):0; o.idade=o.criado?diasEntre(o.criado,hoje):0; o.reg=regionalDe(o.lin,o.uni)||'—'; return o; });
 }
-function lerFiltrosFunil(){ S.fp={per:$('fpPer').value,lin:$('fpLin').value,reg:$('fpReg').value,uni:$('fpUni').value,ges:$('fpGes').value,vend:$('fpVend').value,marca:$('fpMarca').value,orig:$('fpOrig').value,cat:$('fpCat').value}; }
-function limparFiltrosFunil(){ ['fpPer','fpLin','fpReg','fpUni','fpGes','fpVend','fpMarca','fpOrig'].forEach(i=>$(i).value=''); $('fpCat').value='Equipamento'; S.fpFase=null; renderFunil(); }
+function lerFiltrosFunil(){ S.fp={per:$('fpPer').value,lin:$('fpLin').value,reg:$('fpReg').value,uni:$('fpUni').value,ges:$('fpGes').value,vend:$('fpVend').value,marca:$('fpMarca').value,orig:$('fpOrig').value,cat:$('fpCat').value,fase:$('fpFaseSel').value}; }
+function limparFiltrosFunil(){ ['fpPer','fpLin','fpReg','fpUni','fpGes','fpVend','fpMarca','fpOrig','fpFaseSel'].forEach(i=>$(i).value=''); $('fpCat').value='Equipamento'; S.fpFase=null; renderFunil(); }
 function montarFiltrosFunil(){
   const P=S.pipe||[]; const u=f=>[...new Set(P.map(f).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt'));
-  opts($('fpReg'),regionaisLista()); opts($('fpUni'),u(r=>r.uni)); opts($('fpGes'),u(r=>r.ges)); opts($('fpMarca'),u(r=>r.marca)); opts($('fpOrig'),u(r=>r.orig));
+  opts($('fpReg'),regionaisLista()); opts($('fpUni'),u(r=>r.uni)); opts($('fpFaseSel'),[...new Set(P.filter(r=>r.st==='Aberta').map(r=>r.fase))].sort((a,b)=>etapaIdx(a)-etapaIdx(b))); opts($('fpGes'),u(r=>r.ges)); opts($('fpMarca'),u(r=>r.marca)); opts($('fpOrig'),u(r=>r.orig));
   const g=$('fpGes').value; opts($('fpVend'),u(r=>g&&r.ges!==g?'':r.vend));
 }
 function filtrarPipe(semPer){
   lerFiltrosFunil(); const f=S.fp, hoje=hojeISO(), ano=hoje.slice(0,4), mes=hoje.slice(0,7), lim=addDias(hoje,90);
   return (S.pipe||[]).filter(r=>(!f.cat||r.cat===f.cat) && (!f.lin||r.lin===f.lin) && (!f.uni||r.uni===f.uni) && (!f.ges||r.ges===f.ges) && (!f.vend||r.vend===f.vend) &&
-    (!f.marca||r.marca===f.marca) && (!f.orig||r.orig===f.orig) && (!f.reg||regionalDe(r.lin,r.uni)===f.reg) &&
+    (!f.marca||r.marca===f.marca) && (!f.orig||r.orig===f.orig) && (!f.reg||regionalDe(r.lin,r.uni)===f.reg) && (!f.fase||r.st!=='Aberta'||r.fase===f.fase) &&
     (semPer||!f.per|| (f.per==='mes'&&String(r.fech).startsWith(mes)) || (f.per==='prox3'&&r.fech>=hoje&&r.fech<=lim) || (f.per==='atras'&&r.st==='Aberta'&&r.fech&&r.fech<hoje) || (f.per==='ano'&&String(r.fech).startsWith(ano))));
 }
 function statsGrupo(L){
@@ -1858,7 +1873,12 @@ function renderFunil(){
   $('fpModTbl').innerHTML='<table class="t"><tr><th>Modelo</th><th>Linha</th><th class="n">Un. abertas</th><th class="n">Aberto</th><th class="n">Un. ponderadas</th><th class="n">Ganhas (un)</th><th class="n">Perdidas (un)</th><th class="n">Conversão</th><th class="n">Estoque disp.</th><th>Leitura</th></tr>'+
     mods.map(x=>{ const c=(x.qGa+x.qPe)?x.qGa/(x.qGa+x.qPe):null; const leit=x.qPond>x.est&&x.est>=0&&x.qAb?'<span class="tag warn">funil > estoque</span>':x.est>0&&!x.qAb?'<span class="tag neu">estoque sem funil</span>':'';
       return '<tr><td><b>'+esc(x.k)+'</b></td><td>'+linTag(x.lin)+'</td><td class="n">'+num(x.qAb)+'</td><td class="n">'+brl(x.vAb)+'</td><td class="n">'+x.qPond.toFixed(1).replace('.',',')+'</td><td class="n">'+num(x.qGa)+'</td><td class="n">'+num(x.qPe)+'</td><td class="n">'+convTag(c)+'</td><td class="n">'+num(x.est)+'</td><td>'+leit+'</td></tr>'; }).join('')+'</table>';
+  // por fase
+  const hj=hojeISO(), porFase=ETAPAS.map((e,i)=>{ const A=st.ab.filter(o=>o.et===i); return {i,nome:e[0],A}; }).filter(x=>x.A.length);
+  $('fpFaseTbl').innerHTML='<table class="t"><tr><th>Fase</th><th class="n">Chance</th><th class="n">Oport.</th><th class="n">Máquinas</th><th class="n">Valor</th><th class="n">% do aberto</th><th class="n">Ponderado</th><th class="n">Atrasadas</th><th class="n">Fecham este mês</th><th class="n">Idade média</th><th class="n">Ticket</th></tr>'+
+    porFase.map(x=>{ const A=x.A, v=soma(A,o=>o.v); return '<tr><td><a href="#" onclick="S.fpFase='+x.i+';renderOppsFunil();$(\'fpOppTbl\').scrollIntoView({behavior:\'smooth\'});return false"><b>'+esc(x.nome)+'</b></a></td><td class="n">'+pct(probFase(x.nome,'Aberta'),0)+'</td><td class="n">'+A.length+'</td><td class="n">'+soma(A,o=>o.q)+'</td><td class="n">'+brl(v)+'</td><td class="n">'+pct(st.vAb?v/st.vAb:0,0)+'</td><td class="n">'+brl(soma(A,o=>o.pond))+'</td><td class="n">'+(A.filter(o=>o.atras).length?'<span class="tag bad">'+A.filter(o=>o.atras).length+'</span>':'0')+'</td><td class="n">'+A.filter(o=>String(o.fech).startsWith(hj.slice(0,7))).length+'</td><td class="n">'+Math.round(soma(A,o=>o.idade)/A.length)+'d</td><td class="n">'+brlC(v/A.length)+'</td></tr>'; }).join('')+'</table>';
   renderOppsFunil();
+  renderMetaFunil();
   insightsFunil(st,porVend,porOrig,mods,falta);
 }
 function linTag(l){ return '<span class="tag '+(l==='Industrial'?'ind':'trans')+'">'+esc(l||'Transacional')+'</span>'; }
@@ -1888,7 +1908,7 @@ function insightsFunil(st,porVend,porOrig,mods,falta){
   if(sem.length&&!S.fp.vend) I.push(['bad','Sem oportunidade aberta: '+sem.slice(0,6).map(esc).join(', ')+(sem.length>6?' e mais '+(sem.length-6):'')+'.']);
   $('fpIns').innerHTML=I.map(([c,t])=>'<div class="in '+c+'">'+t+'</div>').join('')||'<div class="empty">Sem insights para este filtro.</div>';
 }
-['fpPer','fpLin','fpReg','fpUni','fpGes','fpVend','fpMarca','fpOrig','fpCat'].forEach(id=>$(id).addEventListener('change',()=>{ S.fpFase=null; renderFunil(); }));
+['fpPer','fpLin','fpReg','fpUni','fpGes','fpVend','fpMarca','fpOrig','fpCat','fpFaseSel'].forEach(id=>$(id).addEventListener('change',()=>{ S.fpFase=null; renderFunil(); }));
 
 /* ===================================================================== FECHAMENTO DO MÊS (alinhamento com os vendedores) */
 const COMPROMISSOS=['Commit','Provável','Upside','Adiada','Perdida'];
@@ -1902,8 +1922,8 @@ function oppsFech(mes){
     o.v+=r[12]; if(r[10]==='Equipamento'){ o.maq+=r[12]; o.q++; o.itens.push(r[8]||r[7]); if(r[11]==='Industrial') o.lin='Industrial'; } if(r[17]>o.ativ) o.ativ=r[17]; });
   return [...m.values()].map(o=>{ o.a=S.alin[chaveAlin(mes,o.opp)]||{}; o.comp=o.a.Compromisso||'A alinhar'; o.atras=o.fech&&o.fech<hoje; o.semAtiv=!o.ativ||diasEntre(o.ativ,hoje)>=lim; o.reg=regionalDe(o.lin,o.uni)||o.uf||'—'; o.p=probFase(o.fase,'Aberta'); return o; });
 }
-function lerFiltrosFech(){ S.fm={mes:$('fmMes').value,ges:$('fmGes').value,vend:$('fmVend').value,reg:$('fmReg').value,comp:$('fmComp').value,val:$('fmVal').value}; }
-function limparFiltrosFech(){ ['fmGes','fmVend','fmReg','fmComp'].forEach(i=>$(i).value=''); $('fmVal').value='tot'; renderFechamento(); }
+function lerFiltrosFech(){ S.fm={mes:$('fmMes').value,ges:$('fmGes').value,vend:$('fmVend').value,reg:$('fmReg').value,comp:$('fmComp').value,val:$('fmVal').value,fase:$('fmFase').value}; }
+function limparFiltrosFech(){ ['fmGes','fmVend','fmReg','fmComp','fmFase'].forEach(i=>$(i).value=''); $('fmVal').value='tot'; renderFechamento(); }
 function renderFechamento(){
   const F=S.boot.fechamento||{meses:[]};
   if(!(F.meses||[]).length){
@@ -1914,9 +1934,9 @@ function renderFechamento(){
   lerFiltrosFech(); const f=S.fm, mes=f.mes, info=F.meses.find(x=>x.mes===mes)||{};
   const todas=oppsFech(mes);
   const u=fn=>[...new Set(todas.map(fn).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt'));
-  opts($('fmGes'),u(o=>o.ges)); opts($('fmVend'),u(o=>f.ges&&o.ges!==f.ges?'':o.vend)); opts($('fmReg'),u(o=>o.reg));
+  opts($('fmGes'),u(o=>o.ges)); opts($('fmVend'),u(o=>f.ges&&o.ges!==f.ges?'':o.vend)); opts($('fmReg'),u(o=>o.reg)); opts($('fmFase'),[...new Set(todas.map(o=>o.fase))].sort((a,b)=>etapaIdx(a)-etapaIdx(b)));
   lerFiltrosFech();
-  const L=todas.filter(o=>(!f.ges||o.ges===f.ges)&&(!f.vend||o.vend===f.vend)&&(!f.reg||o.reg===f.reg)&&(!f.comp||(f.comp==='-'?o.comp==='A alinhar':o.comp===f.comp)));
+  const L=todas.filter(o=>(!f.ges||o.ges===f.ges)&&(!f.vend||o.vend===f.vend)&&(!f.reg||o.reg===f.reg)&&(!f.fase||o.fase===f.fase)&&(!f.comp||(f.comp==='-'?o.comp==='A alinhar':o.comp===f.comp)));
   S.ultFech=L;
   const val=o=>f.val==='maq'?o.maq:o.v, sv=a=>soma(a,val), por=c=>L.filter(o=>o.comp===c);
   const enviados=L.filter(o=>o.a.Enviado_Em).length;
@@ -1954,6 +1974,7 @@ function renderFechamento(){
     vends.map(([k,a])=>{ const env=a.map(o=>o.a.Enviado_Em||'').sort().pop(); const sem=!(vCad[norm(k)]||{}).Email; const kk=esc(k).replace(/'/g,"\\'");
       return '<tr><td><a href="#" onclick="$(\'fmVend\').value=\''+kk+'\';renderFechamento();return false"><b>'+esc(k)+'</b></a>'+(sem?' <span class="tag warn" title="Cadastre o e-mail em Cadastros › Vendedores">sem e-mail</span>':'')+'</td><td>'+esc(a[0].ges)+'</td><td class="n">'+a.length+'</td><td class="n">'+brl(sv(a))+'</td><td class="n">'+soma(a,o=>o.q)+'</td><td class="n">'+brl(sv(a.filter(o=>o.comp==='Commit')))+'</td><td class="n">'+brl(sv(a.filter(o=>o.comp==='Provável'||o.comp==='Upside')))+'</td><td class="n">'+(a.filter(o=>o.comp==='A alinhar').length?'<span class="tag warn">'+a.filter(o=>o.comp==='A alinhar').length+'</span>':'0')+'</td><td class="n">'+(a.filter(o=>o.atras).length||0)+'</td><td class="n">'+(a.filter(o=>o.semAtiv).length||0)+'</td><td class="small">'+(env?esc(env):'<span class="muted">não enviado</span>')+'</td><td><button class="btn sm" onclick="enviarAcordadoUI(\''+kk+'\',false)" title="Enviar o acordado para '+esc(k)+'">✉ Enviar</button></td></tr>'; }).join('')+'</table>';
   renderAlinhamento();
+  renderMetaFech(L, meta!=null?meta:calcMetaFunil('mes',{ges:f.ges,vend:f.vend}).meta, real, commit, mes);
   insightsFech(L,sv,meta,real,commit,gap);
 }
 function renderAlinhamento(){
@@ -2001,7 +2022,7 @@ function insightsFech(L,sv,meta,real,commit,gap){
   const semFunil=L.filter(o=>!(S.pipe||[]).length?false:!(S.pipe||[]).some(r=>r.opp===o.opp)); if(semFunil.length&&S.pipe.length) I.push(['neu',semFunil.length+' oportunidade(s) do mês não estão na última foto do funil completo — reimporte o funil para casar as informações.']);
   $('fmIns').innerHTML=I.map(([c,t])=>'<div class="in '+c+'">'+t+'</div>').join('')||'<div class="empty">Sem alertas.</div>';
 }
-['fmMes','fmGes','fmVend','fmReg','fmComp','fmVal'].forEach(id=>$(id).addEventListener('change',()=>renderFechamento()));
+['fmMes','fmGes','fmVend','fmReg','fmComp','fmVal','fmFase'].forEach(id=>$(id).addEventListener('change',()=>renderFechamento()));
 
 /* ===================================================================== APRESENTAÇÃO EXECUTIVA (PowerPoint no layout do modelo) */
 const NOME_REG={SP:'São Paulo (SP)',GO:'Goiás (GO)',RJ:'Rio de Janeiro (RJ)',PR:'Paraná (PR)',SC:'Santa Catarina (SC)',RS:'Rio Grande do Sul (RS)',DF:'Distrito Federal (DF)',MG:'Minas Gerais (MG)',SUL:'Sul (PR, SC, RS)',CO:'Centro-Oeste (GO, DF, MG)'};
@@ -2180,6 +2201,97 @@ async function gerarPptx(){
 }
 
 
+/* ===================================================================== META × FUNIL NECESSÁRIO */
+// quantas oportunidades (todas as fases) é preciso ter no funil para bater a meta, pela conversão e ticket históricos
+function fasesEstoque(){ const t=(S.boot.config||{}).FUNIL_FASES_ESTOQUE||'Proposta; Negociação; Análise financeira; Emissão do contrato; Assinatura'; return String(t).split(/[;,\n]/).map(x=>norm(x.trim())).filter(Boolean); }
+function faseNoEstoque(fase){ const f=norm(fase), L=fasesEstoque(); return L.some(k=>f.includes(k)||k.includes(f)); }
+function filtroEscopo(f){ return v=>v.cat==='Equipamento'&&(!f.lin||v.lin===f.lin)&&(!f.uni||v.uni===f.uni)&&(!f.vend||v.vend===f.vend)&&(!f.ges||v.ges===f.ges)&&(!f.reg||regionalDe(v.lin,v.uni)===f.reg); }
+/** meta, realizado, conversão, ticket e funil necessário para um escopo e período */
+function calcMetaFunil(per, f){
+  const hoje=hojeISO(), y=+hoje.slice(0,4), m=+hoje.slice(5,7);
+  const fm={ges:f.ges||'',vend:f.vend||'',uni:f.uni||'',uf:'',prod:'',lin:f.lin||'',cat:'Equipamento',reg:f.reg||''};
+  const anoP=per==='prox'?y+1:y;
+  const metaDe=ff=>per==='mes'?metaMes(y,m,ff):metaPeriodo(anoP,1,12,ff);
+  let meta=metaDe(fm), rateio=false;
+  const vs=S.vendas.filter(filtroEscopo(f));
+  if(meta==null&&f.vend){ // sem meta do vendedor: rateia a meta do time pela participação nas vendas dos últimos 12 meses
+    const fT={...fm,vend:''}, mT=metaDe(fT); const ini=addDias(hoje,-365);
+    const tot=soma(S.vendas.filter(filtroEscopo({...f,vend:''})).filter(v=>v.d>=ini),v=>v.v), dele=soma(vs.filter(v=>v.d>=ini),v=>v.v);
+    if(mT!=null&&tot){ meta=mT*dele/tot; rateio=true; }
+  }
+  const real=per==='prox'?0:soma(vs.filter(v=>v.y===y&&(per==='ano'||v.m===m)),v=>v.v);
+  const gap=meta!=null?Math.max(0,meta-real):null;
+  // conversão e ticket: ganhas × perdidas da foto do funil, no mesmo escopo (time como reserva se tiver pouco histórico)
+  const pr=(S.pipe||[]).filter(r=>r.cat==='Equipamento'&&(!f.lin||r.lin===f.lin)&&(!f.uni||r.uni===f.uni)&&(!f.ges||r.ges===f.ges)&&(!f.reg||regionalDe(r.lin,r.uni)===f.reg));
+  const stat=rows=>{ const o=agruparOpps(rows), ga=o.filter(x=>x.st==='Ganha'), pe=o.filter(x=>x.st==='Perdida'); return {nGa:ga.length,nPe:pe.length,vGa:soma(ga,x=>x.v),opps:o}; };
+  const sTime=stat(pr), sEsc=f.vend?stat(pr.filter(r=>r.vend===f.vend)):sTime;
+  const base=(sEsc.nGa+sEsc.nPe)>=5?sEsc:sTime, proprio=base===sEsc;
+  const conv=(base.nGa+base.nPe)?base.nGa/(base.nGa+base.nPe):null;
+  const qVend=soma(vs.filter(v=>v.y===y),v=>v.q);
+  const ticket=base.nGa?base.vGa/base.nGa:(qVend?soma(vs.filter(v=>v.y===y),v=>v.v)/qVend:null);
+  // funil que conta para o período: abertas com fechamento até o fim do período (atrasadas contam)
+  const fimP=per==='mes'?hoje.slice(0,7)+'-31':per==='ano'?y+'-12-31':(y+1)+'-12-31', iniP=per==='prox'?(y+1)+'-01-01':'';
+  const abertas=sEsc.opps.filter(o=>o.st==='Aberta'&&(!f.fase||o.fase===f.fase)&&(per==='prox'?(!o.fech||o.fech>=iniP&&o.fech<=fimP):(o.fech&&o.fech<=fimP)));
+  const ganhosNec=gap!=null&&ticket?Math.ceil(gap/ticket):null, oppsNec=ganhosNec!=null&&conv?Math.ceil(ganhosNec/conv):null;
+  const pond=soma(abertas,o=>o.pond), vAb=soma(abertas,o=>o.v);
+  const fases=ETAPAS.map((e,i)=>{ const L=abertas.filter(o=>o.et===i); return {nome:e[0],i,n:L.length,v:soma(L,o=>o.v),pond:soma(L,o=>o.pond),p:probFase(e[0],'Aberta')}; }).filter(x=>x.n);
+  const rot={mes:MES_LONGO[m-1]+'/'+y,ano:String(y),prox:String(y+1)}[per];
+  return {per,rot,meta,rateio,real,gap,conv,ticket,proprio,ganhosNec,oppsNec,tem:abertas.length,faltam:oppsNec!=null?Math.max(0,oppsNec-abertas.length):null,pond,vAb,cob:gap?pond/gap:null,fases,abertas,nHist:base.nGa+base.nPe};
+}
+/** infográfico em canvas (dá para baixar como imagem e mandar para o vendedor) */
+function desenharInfoMeta(cv, c, titulo, sub){
+  const W=1200,H=700, dpr=2; cv.width=W*dpr; cv.height=H*dpr; cv.style.width='100%'; cv.style.aspectRatio=W+'/'+H; cv.style.height='auto';
+  const g=cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
+  const AZ='#003B8E', VD='#2E9E44', AM='#F5B800', RS='#C83278', CZ='#64748B', TX='#0F172A', FN='Inter, Arial, sans-serif';
+  const rr=(x,y,w,h,r,cor)=>{ r=Math.max(0,Math.min(r,h/2,w/2)); g.fillStyle=cor; g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath(); g.fill(); };
+  const tx=(t,x,y,sz,cor,b,al)=>{ g.fillStyle=cor; g.font=(b?'700 ':'400 ')+sz+'px '+FN; g.textAlign=al||'left'; g.textBaseline='alphabetic'; g.fillText(t,x,y); };
+  g.fillStyle='#FFFFFF'; g.fillRect(0,0,W,H);
+  rr(0,0,W,96,0,AZ); tx(titulo,40,48,28,'#FFFFFF',true); tx(sub,40,78,16,'#C9D8F2',false);
+  tx('VINILSUL • EPSON',W-40,52,14,'#F5B800',true,'right');
+  // números grandes
+  const cards=[['Meta '+c.rot,c.meta!=null?fmtM(c.meta):'sem meta',AZ,c.rateio?'rateada pela participação':''],['Realizado',fmtM(c.real),VD,c.meta?pct(c.real/c.meta,0)+' da meta':''],['Falta vender',c.gap!=null?fmtM(c.gap):'—',RS,c.ticket?'≈ '+num(c.ganhosNec||0)+' máquinas de '+fmtM(c.ticket):''],['Conversão',c.conv!=null?pct(c.conv,0):'—',AM,c.nHist+' oport. fechadas'+(c.proprio?'':' (time)')]];
+  cards.forEach(([l,v,cor,d],i)=>{ const x=40+i*285, y=120; rr(x,y,265,120,14,'#F4F7FC'); rr(x,y,6,120,3,cor); tx(l.toUpperCase(),x+22,y+32,13,CZ,true); tx(v,x+22,y+76,34,TX,true); tx(d,x+22,y+104,13,CZ,false); });
+  // necessidade × tem
+  const y2=270; tx('Para bater a meta você precisa de',40,y2+20,18,TX,false);
+  tx(c.oppsNec!=null?num(c.oppsNec):'—',40,y2+92,72,AZ,true);
+  tx('oportunidades no funil (todas as fases) fechando até o fim do período',40+(c.oppsNec!=null?String(num(c.oppsNec)).length*44+20:90),y2+80,18,TX,false);
+  const bx=40,by=y2+120,bw=1120,bh=34, alvo=Math.max(c.oppsNec||0,c.tem,1);
+  rr(bx,by,bw,bh,17,'#E2E8F0'); rr(bx,by,Math.max(34,bw*Math.min(1,c.tem/alvo)),bh,17,c.faltam?AM:VD);
+  tx('Você tem '+num(c.tem)+' abertas'+(c.oppsNec!=null?(c.faltam?' • faltam gerar '+num(c.faltam):' • funil suficiente ✔'):''),bx+16,by+23,16,TX,true);
+  if(c.oppsNec) { const xn=bx+bw*Math.min(1,c.oppsNec/alvo); g.fillStyle=TX; g.fillRect(xn-1,by-8,2,bh+16); tx('meta: '+num(c.oppsNec),xn,by-12,12,TX,true,xn>bx+bw-80?'right':'center'); }
+  // fases
+  const y3=by+70; tx('ONDE ESTÁ O SEU FUNIL',40,y3,13,CZ,true);
+  const fz=c.fases.length?c.fases:[{nome:'Sem oportunidades abertas',n:0,v:0,pond:0,p:0}], maxN=Math.max(...fz.map(x=>x.n),1), cw=(1120-(fz.length-1)*12)/fz.length;
+  fz.forEach((x,i)=>{ const cx=40+i*(cw+12), cy=y3+14; rr(cx,cy,cw,150,12,'#F4F7FC'); const hb=Math.max(4,90*x.n/maxN); rr(cx+14,cy+110-hb,cw-28,hb,6,i>=4?VD:AZ);
+    tx(String(x.n),cx+cw/2,cy+104-hb,20,TX,true,'center'); tx(x.nome.length>18?x.nome.slice(0,17)+'…':x.nome,cx+cw/2,cy+130,13,TX,true,'center'); tx(fmtM(x.v)+' • '+pct(x.p,0),cx+cw/2,cy+146,11,CZ,false,'center'); });
+  tx('Cálculo: falta vender ÷ ticket médio das ganhas ('+(c.ticket?fmtM(c.ticket):'—')+') = '+(c.ganhosNec??'—')+' vendas; ÷ conversão ('+(c.conv!=null?pct(c.conv,0):'—')+') = '+(c.oppsNec??'—')+' oportunidades. Ponderado do funil: '+fmtM(c.pond)+(c.cob!=null?' ('+c.cob.toFixed(1).replace('.',',')+'× o que falta).':'.'),40,H-24,13,CZ,false);
+}
+function baixarInfo(id,nome){ const cv=$(id); const a=document.createElement('a'); a.href=cv.toDataURL('image/png'); a.download=nome+'.png'; document.body.appendChild(a); a.click(); a.remove(); }
+
+function renderMetaFunil(){
+  if(!(S.pipe||[]).length){ $('mfuCard').style.display='none'; return; } $('mfuCard').style.display='';
+  const per=$('mfuPer').value||'mes', f=S.fp;
+  const c=calcMetaFunil(per,f); S.ultMetaFunil=c;
+  const quem=f.vend||f.ges||f.uni||f.reg||(f.lin?'Linha '+f.lin:'Time');
+  desenharInfoMeta($('cvMetaFunil'),c,'Quanto funil preciso para bater a meta','Período: '+c.rot+' • '+quem+' • foto do funil de '+dtbr((S.boot.pipeline||{}).foto));
+  // por vendedor
+  const vends=[...new Set((S.pipe||[]).filter(r=>(!f.ges||r.ges===f.ges)&&(!f.uni||r.uni===f.uni)&&(!f.lin||r.lin===f.lin)&&(!f.reg||regionalDe(r.lin,r.uni)===f.reg)).map(r=>r.vend))].filter(v=>!f.vend||v===f.vend);
+  const L=vends.map(v=>[v,calcMetaFunil(per,{...f,vend:v})]).filter(([v,x])=>x.meta||x.tem).sort((a,b)=>(b[1].faltam||0)-(a[1].faltam||0)||(b[1].gap||0)-(a[1].gap||0));
+  S.ultMetaFunilVend=L;
+  $('mfuTbl').innerHTML='<table class="t"><tr><th>Vendedor</th><th class="n">Meta</th><th class="n">Realizado</th><th class="n">Falta</th><th class="n">Conversão</th><th class="n">Ticket</th><th class="n">Precisa (oport.)</th><th class="n">Tem</th><th class="n">Faltam gerar</th><th class="n">Ponderado ÷ falta</th></tr>'+
+    L.map(([v,x])=>'<tr><td><a href="#" onclick="$(\'fpVend\').value=\''+esc(v).replace(/'/g,"\\'")+'\';renderFunil();return false">'+esc(v)+'</a></td><td class="n">'+(x.meta!=null?brlC(x.meta)+(x.rateio?' <span class="muted small" title="sem meta do vendedor: meta do time rateada pela participação nas vendas dos últimos 12 meses">rateio</span>':''):'—')+'</td><td class="n">'+brlC(x.real)+'</td><td class="n">'+(x.gap!=null?brlC(x.gap):'—')+'</td><td class="n">'+(x.conv!=null?pct(x.conv,0)+(x.proprio?'':' <span class="muted small">time</span>'):'—')+'</td><td class="n">'+(x.ticket?brlC(x.ticket):'—')+'</td><td class="n"><b>'+(x.oppsNec??'—')+'</b></td><td class="n">'+x.tem+'</td><td class="n">'+(x.faltam==null?'—':x.faltam?'<span class="tag bad">'+x.faltam+'</span>':'<span class="tag good">ok</span>')+'</td><td class="n">'+(x.cob!=null?x.cob.toFixed(1).replace('.',',')+'×':'—')+'</td></tr>').join('')+'</table>';
+}
+function renderMetaFech(L, meta, real, commit, mes){
+  // fechamento do mês: quantas das oportunidades do mês precisam virar para bater a meta
+  const c=calcMetaFunil('mes',{ges:S.fm.ges,vend:S.fm.vend});
+  const tk=c.ticket, conv=c.conv, gap=meta!=null?Math.max(0,meta-real):null;
+  const fases=ETAPAS.map((e,i)=>{ const A=L.filter(o=>etapaIdx(o.fase)===i); return {nome:e[0],i,n:A.length,v:soma(A,o=>o.v),pond:soma(A,o=>o.v*o.p),p:probFase(e[0],'Aberta')}; }).filter(x=>x.n);
+  const cc={rot:mesNome(mes),meta,rateio:c.rateio&&!!S.fm.vend,real,gap,conv,ticket:tk,proprio:c.proprio,nHist:c.nHist,ganhosNec:gap!=null&&tk?Math.ceil(gap/tk):null,tem:L.length,fases,pond:soma(L,o=>o.v*o.p),vAb:soma(L,o=>o.v)};
+  cc.oppsNec=cc.ganhosNec!=null&&conv?Math.ceil(cc.ganhosNec/conv):null; cc.faltam=cc.oppsNec!=null?Math.max(0,cc.oppsNec-cc.tem):null; cc.cob=gap?cc.pond/gap:null;
+  desenharInfoMeta($('cvMetaFech'),cc,'Fechamento do mês: dá para bater a meta?','Mês: '+mesNome(mes)+' • '+(S.fm.vend||S.fm.ges||'Time')+' • commit acordado '+fmtM(commit)+' • relatório de fechamento do mês');
+}
+
+
 const EXPLICA = [
   // funil de vendas
   {g:'Funil', r:/^pipeline aberto/i, n:'Pipeline aberto', o:'Valor das oportunidades ainda em andamento no Salesforce.', c:'Soma do preço de venda das oportunidades com fase aberta (prospecção até emissão do contrato) na última foto do funil. Com "Só máquinas", conta apenas os itens de máquina.', u:'É o estoque de negócios do time. Compare com a meta que falta e veja em que fase ele está parado.'},
@@ -2219,7 +2331,8 @@ const EXPLICA = [
   {g:'Estoque', r:/estoque . demanda/i, n:'Estoque × demanda', o:'Quanto da venda esperada nos próximos meses o estoque atual consegue atender.', c:'Para cada modelo, o menor valor entre disponível e demanda do horizonte, em reais, somado e dividido pela demanda total em reais.', u:'Abaixo de 100% significa que, sem comprar, vai faltar produto para vender o esperado.'},
   {g:'Estoque', r:/^ruptura . risco/i, n:'Ruptura • risco', o:'Quantos modelos já faltam (ruptura) e quantos vão faltar antes da reposição chegar (risco).', c:'Ruptura = modelo que vende e está com disponível zero. Risco = cobertura menor que o prazo de reposição + estoque de segurança.', u:'São os primeiros da lista de compra. Veja também as transferências entre filiais.'},
   {g:'Estoque', r:/^excesso . sem giro/i, n:'Excesso • sem giro', o:'Modelos com estoque acima do necessário e o valor parado.', c:'Excesso = cobertura acima do limite (padrão 6 meses). Sem giro = tem estoque e não vende há mais de 90 dias. Valor = unidades acima do limite × preço médio.', u:'Segure compras desses modelos e pense em campanha, demonstração ou transferência.'},
-  {g:'Estoque', r:/^comprar pelo funil/i, n:'Comprar pelo funil', o:'Quantas unidades comprar olhando as oportunidades abertas no Salesforce, e não só o histórico.', c:'Por modelo: unidades em oportunidades abertas × chance da fase (prospecção 10% … emissão do contrato 90%), com fechamento até o fim da janela da compra (hoje + prazo de reposição + horizonte), + estoque de segurança − disponível. Atrasadas contam. Industrial fica de fora (sob encomenda).', u:'Compare com Comprar agora (pelo giro). "Funil pede mais" = há negociações que o estoque não cobre; "funil fraco" = o giro pede compra mas há poucas oportunidades; "sem funil" = estoque parado sem nenhuma oportunidade aberta.'},
+  {g:'Funil', r:/^quanto funil|^funil necess|^d[aá] para bater/i, n:'Funil necessário para a meta', o:'Quantas oportunidades precisam estar no funil para bater a meta.', c:'Falta vender = meta − realizado. Vendas necessárias = falta ÷ ticket médio das oportunidades ganhas. Oportunidades necessárias = vendas necessárias ÷ taxa de conversão (ganhas ÷ ganhas + perdidas). "Tem" = oportunidades abertas (todas as fases) com fechamento até o fim do período, atrasadas incluídas.', u:'Se faltam oportunidades, o vendedor precisa prospectar; se tem mas o ponderado é baixo, precisa avançar as fases.'},
+  {g:'Estoque', r:/^comprar pelo funil/i, n:'Comprar pelo funil', o:'Quantas unidades comprar olhando as oportunidades abertas no Salesforce, e não só o histórico.', c:'Por modelo: unidades em oportunidades abertas nas fases Proposta enviada, Negociação, Análise financeira e Emissão/assinatura do contrato (configurável) × chance da fase, com fechamento até o fim da janela da compra (hoje + prazo de reposição + horizonte), + estoque de segurança − disponível. Atrasadas contam. Industrial fica de fora (sob encomenda).', u:'Compare com Comprar agora (pelo giro). "Funil pede mais" = há negociações que o estoque não cobre; "funil fraco" = o giro pede compra mas há poucas oportunidades; "sem funil" = estoque parado sem nenhuma oportunidade aberta.'},
   {g:'Estoque', r:/^resto de /i, n:'Resto do mês', o:'Quantas máquinas ainda devem ser vendidas até o fim do mês atual.', c:'Giro × (meta do mês ÷ ritmo) × dias que faltam ÷ dias do mês, somado por modelo (sem industrial).', u:'Um pedido feito hoje não chega neste mês: o que falta vender sai do estoque atual ou de transferência entre filiais.'},
   {g:'Estoque', r:/^comprar agora|^sugest[aã]o de compra/i, n:'Comprar agora', o:'Quantas unidades pedir hoje para não faltar depois que o pedido chegar.', c:'A conta parte de hoje. 1) Chegada = hoje + prazo de reposição do modelo. 2) Até a chegada (inclusive o resto do mês atual) as vendas saem do estoque atual: estoque na chegada = disponível − vendas previstas até lá (nunca abaixo de zero). 3) Comprar = demanda do horizonte depois da chegada + estoque de segurança − estoque na chegada, arredondado para cima. A demanda de cada mês é o giro × (meta do mês ÷ ritmo atual); mês sem meta cadastrada usa o giro puro.', u:'Em dezembro, com metas só até dezembro, a compra cobre jan–mar pelo ritmo atual. Cadastre as metas do ano seguinte para a compra seguir a meta. Industrial é sob encomenda e não entra.'},
   {g:'Estoque', r:/^metas \d{4} . estoque|plano anual/i, n:'Metas do ano × estoque', o:'Quantas máquinas a meta do ano exige e quanto precisa comprar ao longo do ano.', c:'Meta do ano em reais ÷ ritmo atual = fator da meta. Demanda do modelo no ano = giro × fator × 12, distribuída pela sazonalidade das metas mensais (ou a meta em unidades do modelo, se cadastrada). Comprar = demanda até dezembro + segurança − disponível.', u:'Na tabela, "Acaba em" mostra o mês em que o estoque do modelo termina e "Pedir até" o mês limite para fazer o pedido, descontado o prazo de reposição.'},
