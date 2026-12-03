@@ -1358,7 +1358,22 @@ function verFunilModelo(modelo){
   const ops=(S.pipe||[]).filter(r=>r.st==='Aberta'&&r.cat==='Equipamento'&&String(r.mod||r.prod).toUpperCase()===modelo&&(!S.f.uni||r.uni===S.f.uni))
     .sort((p,q)=>etapaIdx(q.fase)-etapaIdx(p.fase)||String(p.fech).localeCompare(String(q.fech)));
   const seg=x?Math.max(x.giro*P.seg,+((S.prodPorMod[modelo]||{}).Estoque_Minimo)||0):0;
-  const linhas=ops.map(r=>{ const k=chaveFunItem(r), pr=probFase(r.fase,r.st), dentro=!r.fech||r.fech<=a.fimJanela, conta=!excl[k];
+  // filtros da lista (não mudam a conta de compra): mês de fechamento, vendedor e fase
+  const F=S.fmod=S.fmod||{per:'',vend:'',fase:''}, mesH=hoje.slice(0,7);
+  const mesesF=[]; for(let i=0;i<7;i++){ const d=new Date(+hoje.slice(0,4),+hoje.slice(5,7)-1+i,1); mesesF.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')); }
+  const okPer=r=>!F.per||(F.per==='acao'?(String(r.fech).startsWith(mesH)||(r.fech&&r.fech<hoje)):F.per==='atras'?(r.fech&&r.fech<hoje):F.per==='jan'?(!r.fech||r.fech<=a.fimJanela):String(r.fech).startsWith(F.per));
+  const vends=[...new Set(ops.map(r=>r.vend))].sort((p,q)=>p.localeCompare(q,'pt')), fases=[...new Set(ops.map(r=>r.fase))].sort((p,q)=>etapaIdx(p)-etapaIdx(q));
+  if(F.vend&&!vends.includes(F.vend)) F.vend=''; if(F.fase&&!fases.includes(F.fase)) F.fase='';
+  const todas=ops; const opsF=ops.filter(r=>okPer(r)&&(!F.vend||r.vend===F.vend)&&(!F.fase||r.fase===F.fase));
+  const mq=esc(modelo).replace(/'/g,"\\'");
+  const selF=(campo,lista,rot)=>'<select onchange="S.fmod.'+campo+'=this.value;verFunilModelo(\''+mq+'\')"><option value="">'+rot+'</option>'+lista.map(([v,t])=>'<option value="'+esc(v)+'"'+(F[campo]===v?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select>';
+  const filtros='<div class="row mt" style="gap:10px;flex-wrap:wrap">'+
+    '<label class="small muted" style="display:flex;gap:6px;align-items:center;flex-direction:row">Fechamento '+selF('per',[['acao','Este mês + atrasadas (para agir agora)'],['atras','Só atrasadas'],['jan','Janela da compra (até '+dtbr(a.fimJanela).slice(0,5)+')']].concat(mesesF.map(m=>[m,'Fecha em '+mesNome(m)])),'Todas as datas')+'</label>'+
+    '<label class="small muted" style="display:flex;gap:6px;align-items:center;flex-direction:row">Vendedor '+selF('vend',vends.map(v=>[v,v]),'Todos')+'</label>'+
+    '<label class="small muted" style="display:flex;gap:6px;align-items:center;flex-direction:row">Fase '+selF('fase',fases.map(f=>[f,f]),'Todas')+'</label>'+
+    ((F.per||F.vend||F.fase)?'<a href="#" class="small" onclick="S.fmod={per:\'\',vend:\'\',fase:\'\'};verFunilModelo(\''+mq+'\');return false">limpar filtros</a>':'')+
+    '<span class="sp"></span><span class="small"><b>'+opsF.length+'</b> de '+todas.length+' oportunidades • <b>'+soma(opsF,r=>r.q)+'</b> un • ponderado <b>'+soma(opsF,r=>r.q*probFase(r.fase,r.st)).toFixed(1).replace('.',',')+'</b> un • <b>'+brlC(soma(opsF,r=>r.v))+'</b></span></div>';
+  const linhas=opsF.map(r=>{ const k=chaveFunItem(r), pr=probFase(r.fase,r.st), dentro=!r.fech||r.fech<=a.fimJanela, conta=!excl[k];
     return '<tr'+(conta?'':' style="opacity:.45"')+'><td class="c"><input type="checkbox" style="width:auto" '+(conta?'checked':'')+' onchange="marcarFunil(\''+esc(k).replace(/'/g,"\\'")+'\',this.checked,\''+esc(modelo).replace(/'/g,"\\'")+'\')"></td><td style="max-width:260px"><b>'+esc(String(r.opp).split(' : ')[0])+'</b><div class="muted small">'+esc(r.uni)+' • '+esc(r.orig)+'</div></td><td>'+esc(r.vend)+'</td><td>'+esc(r.fase)+'</td><td class="n">'+pct(pr,0)+'</td><td class="c">'+(r.fech&&r.fech<hoje?'<span class="tag bad" title="data vencida">'+dtbr(r.fech)+'</span>':!dentro?'<span class="tag neu" title="fecha depois da janela da compra: não entra na conta">'+dtbr(r.fech)+'</span>':dtbr(r.fech))+'</td><td class="n">'+r.q+'</td><td class="n">'+(dentro&&conta?(r.q*pr).toFixed(2).replace('.',','):'—')+'</td><td class="n">'+brl(r.v)+'</td></tr>'; }).join('');
   const nEx=ops.filter(r=>excl[chaveFunItem(r)]).length;
   $('modalBody').innerHTML='<div class="row" style="align-items:flex-start"><div><h3 style="margin:0">Funil do '+esc(modelo)+' '+(x?stTag(x.status):'')+'</h3><div class="muted small">Oportunidades abertas na foto do funil de '+dtbr((S.boot.pipeline||{}).foto)+'. Desmarque as que não vão acontecer: a compra pelo funil é recalculada na hora (vale enquanto o painel estiver aberto).</div></div><span class="sp"></span><button class="btn sm" onclick="fecharModal()">✕</button></div>'+
@@ -1367,7 +1382,7 @@ function verFunilModelo(modelo){
       kpiHTML('Disponível',x?num(x.disp)+' un':'—','+ segurança '+seg.toFixed(1).replace('.',',')+' un')+
       kpiHTML('Comprar pelo funil',x?num(x.sugestaoFunil)+' un':'—','= funil + segurança − disponível')+
       kpiHTML('Comprar pelo giro',x?num(x.sugestao)+' un':'—',x&&x.leituraFunil?x.leituraFunil:'')+'</div>'+
-    (ops.length?'<div class="tbl-wrap mt" style="max-height:420px"><table class="t"><tr><th class="c">Conta</th><th>Cliente</th><th>Vendedor</th><th>Fase</th><th class="n">Chance</th><th class="c">Fechamento</th><th class="n">Un</th><th class="n" title="unidades × chance">Pond.</th><th class="n">Valor</th></tr>'+linhas+'</table></div>':'<div class="empty mt">Nenhuma oportunidade aberta para este modelo.</div>')+
+    filtros+(opsF.length?'<div class="tbl-wrap mt" style="max-height:400px"><table class="t"><tr><th class="c">Conta</th><th>Cliente</th><th>Vendedor</th><th>Fase</th><th class="n">Chance</th><th class="c">Fechamento</th><th class="n">Un</th><th class="n" title="unidades × chance">Pond.</th><th class="n">Valor</th></tr>'+linhas+'</table></div>':'<div class="empty mt">'+(ops.length?'Nenhuma oportunidade com esses filtros.':'Nenhuma oportunidade aberta para este modelo.')+'</div>')+
     '<div class="row mt"><button class="btn" onclick="fecharModal();abrirFunilModelo(\''+esc(modelo).replace(/'/g,"\\'")+'\')">🔻 Abrir no Funil de vendas</button>'+(nEx?'<button class="btn ghost" onclick="limparExclFunil(\''+esc(modelo).replace(/'/g,"\\'")+'\')">Voltar a considerar todas</button>':'')+'<span class="sp"></span><button class="btn" onclick="verEquipamento(\''+esc(modelo).replace(/'/g,"\\'")+'\')">Análise do equipamento</button></div>';
   $('modal').querySelector('.modal').style.maxWidth='1100px';
   $('modal').classList.add('on');
