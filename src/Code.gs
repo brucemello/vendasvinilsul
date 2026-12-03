@@ -2,7 +2,7 @@
  * Painel de Gestão de Vendas — Epson | Vinisul
  * Núcleo: estrutura da planilha, menu, web app e API de dados para o painel.
  */
-const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.1.2' };
+const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.1.3' };
 
 const SH = {
   BASE: 'Base_Vendas', IMP: 'Importacoes', GES: 'Gestores', VEN: 'Vendedores', MET: 'Metas',
@@ -151,13 +151,18 @@ function instalarGatilhos() {
 
 // ---------------------------------------------------------------- Helpers de planilha
 
+let SS_ = null;
 function ss_() {
+  if (SS_) return SS_; // uma abertura da planilha por chamada (antes abria a cada leitura de aba)
   const id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
-  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+  SS_ = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+  return SS_;
 }
 
 const HDR_OK_ = {};
+const SHEETS_ = {};
 function sheet_(name) {
+  if (SHEETS_[name]) return SHEETS_[name];
   const s = ss_();
   let sh = s.getSheetByName(name);
   if (sh && HDR[name] && !HDR_OK_[name]) {
@@ -170,11 +175,19 @@ function sheet_(name) {
     HDR_OK_[name] = true;
   }
   if (!sh) {
-    sh = s.insertSheet(name);
-    const h = HDR[name];
-    sh.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold').setBackground('#0e3d7e').setFontColor('#ffffff');
-    sh.setFrozenRows(1);
+    // duas chamadas ao mesmo tempo podem tentar criar a mesma aba: quem chegar depois só usa a que já existe
+    try {
+      sh = s.insertSheet(name);
+      const h = HDR[name];
+      sh.getRange(1, 1, 1, h.length).setValues([h]).setFontWeight('bold').setBackground('#0e3d7e').setFontColor('#ffffff');
+      sh.setFrozenRows(1);
+    } catch (e) {
+      SpreadsheetApp.flush();
+      sh = SpreadsheetApp.openById(s.getId()).getSheetByName(name);
+      if (!sh) throw e;
+    }
   }
+  SHEETS_[name] = sh;
   return sh;
 }
 
