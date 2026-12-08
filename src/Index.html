@@ -1794,6 +1794,15 @@ function montarPipe(){
   S.pipe=(p.linhas||[]).map(r=>({lin:r[0]||'Transacional',tipo:r[1],fase:r[2]||'(sem fase)',st:r[3]||'Aberta',opp:r[4],uni:r[5]||'(sem unidade)',prod:r[6],mod:r[7]||'',marca:r[8]||'—',vend:r[9]||'(sem vendedor)',ges:r[10]||'(sem gestor)',v:+r[11]||0,q:+r[12]||1,criado:r[13]||'',fech:r[14]||'',dur:+r[15]||0,reg:r[16],uf:r[17],orig:r[18]||'(sem origem)',fat:r[19],cat:r[20]||'Equipamento'}));
   // marca de cada venda do funil (as NFs são Epson)
   S.marcaOppProd={}; S.pipe.forEach(r=>{ if(r.st==='Ganha') S.marcaOppProd[norm(r.opp)+'|'+norm(r.prod)]=r.marca; });
+  // relatório de funil sem as fases ganhas (só abertas/perdidas): as ganhas vêm das vendas importadas dos últimos 12 meses,
+  // para a conversão, o ticket e as ganhas por vendedor/regional/modelo não ficarem vazios
+  S.ganhasDeVendas=false;
+  if(S.pipe.length && !S.pipe.some(r=>r.st==='Ganha')){
+    const ini=addDias(hojeISO(),-365);
+    S.vendas.filter(v=>v.cat==='Equipamento'&&v.d>=ini).forEach(v=>{
+      S.pipe.push({lin:v.lin,tipo:'',fase:'Fechado e Ganho',st:'Ganha',opp:v.opp||(v.nf?'NF '+v.nf:v.cli+' '+v.d),uni:v.uni,prod:v.prod,mod:v.mod,marca:'EPSON',vend:v.vend,ges:v.ges,v:v.v,q:v.q||1,criado:'',fech:v.d,dur:0,reg:'',uf:v.uf,orig:'(vendas importadas)',fat:v.d,cat:'Equipamento',deVendas:true}); });
+    S.ganhasDeVendas=S.pipe.some(r=>r.deVendas);
+  }
 }
 /** agrupa linhas (itens) por oportunidade */
 function agruparOpps(rows){
@@ -1832,7 +1841,8 @@ function renderFunil(){
   montarFiltrosFunil();
   const opps=agruparOpps(filtrarPipe()), st=statsGrupo(opps), hoje=hojeISO();
   S.ultOppsFunil=opps;
-  $('fpInfo').innerHTML='Foto do funil de <b>'+dtbr(P.foto)+'</b> • '+num(S.pipe.length)+' itens em '+num(new Set(S.pipe.map(r=>r.opp)).size)+' oportunidades. Reimporte o relatório completo para atualizar (a foto anterior fica guardada; "Desfazer" volta para ela).';
+  const nP=S.pipe.filter(r=>!r.deVendas);
+  $('fpInfo').innerHTML=(S.ganhasDeVendas?'<b>O relatório de funil importado não traz as oportunidades ganhas</b> (só abertas, perdidas e adiadas). Para a conversão e o ticket, as ganhas vêm das <b>vendas importadas dos últimos 12 meses</b>. ':'')+'Foto do funil de <b>'+dtbr(P.foto)+'</b> • '+num(nP.length)+' itens em '+num(new Set(nP.map(r=>r.opp)).size)+' oportunidades. Reimporte o relatório completo para atualizar (a foto anterior fica guardada; "Desfazer" volta para ela).';
   // cobertura: ponderado ÷ meta que falta no ano
   const ano=+hoje.slice(0,4), mes=+hoje.slice(5,7), f=S.fp;
   const fm={ges:f.ges,vend:f.vend,uni:f.uni,uf:'',prod:'',lin:f.lin,cat:'Equipamento',reg:f.reg};
