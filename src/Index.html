@@ -1663,13 +1663,22 @@ async function preImport(grade,nome,modo){
       $('btnConfImp').disabled=!p.lidas;
     } else {
       const lin=Object.entries(p.porLinha||{}).map(([k,v])=>k+': '+v.linhas+' ('+brlC(v.valor)+')').join(' • ');
+      const soFunil=p.pipeline&&p.pipeline.completo&&!p.lidas;
+      if(soFunil){ // funil sem fechado e ganho: o que importa é o pipeline (as vendas vêm do CMP)
+        $('prevKpis').innerHTML=kpiHTML('Itens no funil',num(p.pipeline.linhas),num(p.pipeline.opps)+' oportunidades')+
+          kpiHTML('Abertas',num(p.pipeline.Aberta)+' itens',brlC(p.pipeline.valorAberto)+' em aberto')+
+          kpiHTML('Perdidas',num(p.pipeline.Perdida)+' itens','entram na taxa de conversão')+
+          kpiHTML('Adiadas',num(p.pipeline.Adiada)+' itens','')+
+          kpiHTML('Vendas','do CMP','o arquivo não traz fechado e ganho: as vendas e a conversão vêm do CMP (faturado)');
+        $('btnConfImp').disabled=false;
+      } else
       $('prevKpis').innerHTML=kpiHTML('Vendas encontradas',num(p.lidas),p.ignoradas?p.ignoradas+' linha(s) sem data/valor ignoradas':'')+
         kpiHTML('Novas',num(p.novas),p.novas?'de '+dtbr(p.de)+' a '+dtbr(p.ate):'nada novo')+
         kpiHTML('Já existentes',num(p.duplicadas+(p.cobertasPorNF||0)),(p.cobertasPorNF?p.cobertasPorNF+' revenda(s) já vieram pelas NFs • ':'')+'serão ignoradas')+
         kpiHTML('Valor novo',brlC(p.valorNovo),lin||(p.vendedores+' vendedor(es)'))+
         (p.atualizadas?kpiHTML('Atualizadas',num(p.atualizadas),'mudaram no Salesforce (data, valor, fase ou vendedor) • '+(p.deltaAtualizadas>=0?'+':'')+brlC(p.deltaAtualizadas)):'')+
         (p.suprimentos?kpiHTML('Suprimentos/peças',num(p.suprimentos),'entram com categoria própria'):'')+
-        (p.pipeline&&p.pipeline.completo?kpiHTML('Pipeline (todas as fases)',num(p.pipeline.opps)+' oport.',p.pipeline.Aberta+' itens abertos ('+brlC(p.pipeline.valorAberto)+') • '+p.pipeline.Perdida+' perdidos • '+p.pipeline.Adiada+' adiados • só os ganhos viram venda'):'');
+        (p.pipeline&&p.pipeline.completo?kpiHTML('Pipeline (todas as fases)',num(p.pipeline.opps)+' oport.',p.pipeline.Aberta+' itens abertos ('+brlC(p.pipeline.valorAberto)+') • '+p.pipeline.Perdida+' perdidos • '+p.pipeline.Adiada+' adiados • a conversão usa o faturado do CMP'):'');
       $('btnConfImp').disabled=!p.novas&&!p.atualizadas&&!(p.pipeline&&p.pipeline.completo);
     }
     $('prevCard').scrollIntoView({behavior:'smooth'});
