@@ -429,6 +429,8 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
         <div class="sp"></div><button class="btn ghost sm" onclick="limparFiltrosFunil()">Limpar</button>
       </div>
       <div class="grid g-kpi mt" id="fpKpis"></div>
+      <div class="card mt"><div class="card-h"><div><h3>CMP × Funil</h3><div class="hint">O que foi faturado (relatório CMP, últimos 12 meses) cruzado com o funil pela oportunidade do Salesforce: mostra a conversão real e o que precisa ser corrigido no funil</div></div><div class="row"><label class="small muted" style="display:flex;gap:6px;align-items:center;flex-direction:row">Mostrar<select id="cfSit" onchange="renderCmpFunil()"><option value="prob">Só o que precisa corrigir</option><option value="aberta no funil">Faturadas e abertas no funil</option><option value="perdida/adiada no funil">Faturadas e perdidas/adiadas</option><option value="sem oportunidade">Sem oportunidade</option><option value="ok">Batem com o funil</option><option value="">Todas as faturadas</option></select></label><button class="btn sm" onclick="exportarCSV('cmpfunil')">⬇ CSV</button></div></div>
+        <div class="grid g-kpi mt" id="cfKpis"></div><div class="tbl-wrap mt" id="cfTbl"></div></div>
       <div class="card mt" id="mfuCard"><div class="card-h"><div><h3>Quanto funil preciso para bater a meta</h3><div class="hint">Falta vender ÷ ticket médio das ganhas = vendas necessárias; ÷ taxa de conversão = oportunidades (todas as fases) que precisam estar no funil fechando até o fim do período. Use os filtros acima para ver por vendedor, gestor ou regional.</div></div>
         <div class="row"><label class="small muted" style="display:flex;gap:6px;align-items:center;flex-direction:row">Período<select id="mfuPer" onchange="renderMetaFunil()"><option value="mes">Este mês</option><option value="ano">Meta do ano</option><option value="prox">Próximo ano</option></select></label><button class="btn sm" onclick="baixarInfo('cvMetaFunil','Funil_necessario_'+($('fpVend').value||'time'))">⬇ Baixar imagem</button><button class="btn sm" onclick="exportarCSV('metafunil')">⬇ CSV</button></div></div>
         <canvas id="cvMetaFunil" class="mt" style="border-radius:12px;border:1px solid var(--line)"></canvas>
@@ -450,8 +452,6 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
         <div class="card"><h3>Por regional e unidade</h3><div class="hint">Regional pelas metas por filial</div><div class="tbl-wrap" id="fpRegTbl"></div></div>
         <div class="card"><h3>Por origem da oportunidade</h3><div class="hint">De onde vêm os negócios e quanto cada origem converte</div><div class="tbl-wrap" id="fpOrigTbl"></div></div>
       </div>
-      <div class="card mt"><div class="card-h"><div><h3>CMP × Funil</h3><div class="hint">O que foi faturado (relatório CMP, últimos 12 meses) cruzado com o funil pela oportunidade do Salesforce: mostra a conversão real e o que precisa ser corrigido no funil</div></div><button class="btn sm" onclick="exportarCSV('cmpfunil')">⬇ CSV</button></div>
-        <div class="grid g-kpi mt" id="cfKpis"></div><div class="tbl-wrap mt" id="cfTbl"></div></div>
       <div class="card mt"><h3>Por fase</h3><div class="hint">Oportunidades abertas em cada fase • clique na fase para listar as oportunidades</div><div class="tbl-wrap" id="fpFaseTbl"></div></div>
       <div class="card mt"><h3>Por volume (modelo)</h3><div class="hint">Unidades abertas, ganhas e perdidas por modelo • estoque disponível na última posição — ajuda a ver se o funil vai consumir o estoque</div><div class="tbl-wrap" id="fpModTbl"></div></div>
       <div class="card mt"><div class="card-h"><div><h3 id="fpOppTit">Oportunidades para cobrar</h3><div class="hint">Abertas, ordenadas por valor • atrasadas em vermelho</div></div>
@@ -1851,7 +1851,7 @@ function renderFunil(){
   const P=S.boot.pipeline||{};
   if(!(S.pipe||[]).length){
     $('fpInfo').innerHTML='Nenhum funil completo importado ainda. Em <a href="#" onclick="ir(\'importar\');return false">Importar dados</a>, envie o relatório <b>Funil de Vendas de Máquinas</b> do Salesforce com <b>todas as fases</b> (abertas, perdidas e ganhas). As ganhas entram como venda; o resto alimenta esta página.';
-    ['fpKpis','fpIns','fpVendTbl','fpRegTbl','fpOrigTbl','fpModTbl','fpOppTbl'].forEach(i=>$(i).innerHTML=''); ['chFunil','chPrev','chGP'].forEach(i=>chart(i,{type:'bar',data:{labels:[],datasets:[]}})); return;
+    ['fpKpis','fpIns','fpVendTbl','fpRegTbl','fpOrigTbl','fpModTbl','fpOppTbl'].forEach(i=>$(i).innerHTML=''); lerFiltrosFunil(); renderCmpFunil(); ['chFunil','chPrev','chGP'].forEach(i=>chart(i,{type:'bar',data:{labels:[],datasets:[]}})); return;
   }
   montarFiltrosFunil();
   const opps=agruparOpps(filtrarPipe()), st=statsGrupo(opps), hoje=hojeISO();
@@ -1934,10 +1934,11 @@ function renderCmpFunil(){
     kpiHTML('Faturadas e ainda abertas no funil',num(ab.length),ab.length?brlC(soma(ab,o=>o.v))+' • fechar como ganha no Salesforce':'nenhuma ✔')+
     kpiHTML('Faturadas mas perdidas/adiadas',num(pe.length),pe.length?'fase errada no Salesforce':'nenhuma ✔')+
     kpiHTML('Faturadas sem oportunidade',num(so.length),so.length?brlC(soma(so,o=>o.v))+' sem número de oportunidade no CMP':'todas com oportunidade ✔');
-  const prob=ab.concat(pe,so).sort((a,b)=>b.v-a.v); S.ultCmpFunil=prob;
+  const sit=($('cfSit')||{}).value||'prob';
+  const prob=(sit==='prob'?ab.concat(pe,so):sit?L.filter(o=>o.situ===sit):L).sort((a,b)=>b.v-a.v); S.ultCmpFunil=prob;
   const acao={'aberta no funil':'Fechar como ganha no Salesforce','perdida/adiada no funil':'Rever: foi faturada','sem oportunidade':'Vincular a uma oportunidade'};
   $('cfTbl').innerHTML=prob.length?'<table class="t"><tr><th>Cliente / oportunidade</th><th>Vendedor</th><th>Máquinas</th><th class="c">NF</th><th class="n">Faturado</th><th>No funil</th><th>O que fazer</th></tr>'+
-    prob.slice(0,80).map(o=>'<tr><td><b>'+esc(o.cli||String(o.opp).split(' : ')[0])+'</b><div class="muted small">'+esc(o.opp||'—')+'</div></td><td>'+esc(o.vend)+'</td><td class="small">'+esc(o.mods.join(', '))+'</td><td class="c">'+dtbr(o.d)+'<div class="muted small">'+esc(o.nf||'')+'</div></td><td class="n">'+brl(o.v)+'</td><td>'+(o.faseF?esc(o.faseF):'<span class="muted">—</span>')+'</td><td><span class="tag '+(o.situ==='sem oportunidade'?'neu':o.situ==='aberta no funil'?'warn':'bad')+'">'+acao[o.situ]+'</span></td></tr>').join('')+'</table>'+(prob.length>80?'<div class="hint">Mostrando 80 de '+prob.length+' — exporte o CSV.</div>':''):'<div class="empty">Tudo que foi faturado bate com o funil ✔</div>';
+    prob.slice(0,80).map(o=>'<tr><td><b>'+esc(o.cli||String(o.opp).split(' : ')[0])+'</b><div class="muted small">'+esc(o.opp||'—')+'</div></td><td>'+esc(o.vend)+'</td><td class="small">'+esc(o.mods.join(', '))+'</td><td class="c">'+dtbr(o.d)+'<div class="muted small">'+esc(o.nf||'')+'</div></td><td class="n">'+brl(o.v)+'</td><td>'+(o.faseF?esc(o.faseF):'<span class="muted">—</span>')+'</td><td>'+(o.situ==='ok'?'<span class="tag good">ok</span>':'<span class="tag '+(o.situ==='sem oportunidade'?'neu':o.situ==='aberta no funil'?'warn':'bad')+'">'+acao[o.situ]+'</span>')+'</td></tr>').join('')+'</table>'+(prob.length>80?'<div class="hint">Mostrando 80 de '+prob.length+' — exporte o CSV.</div>':''):'<div class="empty">'+(sit==='prob'?'Tudo que foi faturado bate com o funil ✔':'Nenhuma venda nessa situação.')+'</div>';
 }
 function linTag(l){ return '<span class="tag '+(l==='Industrial'?'ind':'trans')+'">'+esc(l||'Transacional')+'</span>'; }
 function convTag(c){ if(c==null) return '<span class="muted">—</span>'; return '<span class="tag '+(c>=0.4?'good':c>=0.25?'warn':'bad')+'">'+pct(c,0)+'</span>'; }

@@ -145,7 +145,7 @@ const COLMAP_FUNIL_ = [
   ['opp', [/nome da oportunidade/]],
   ['unidade', [/unidade de venda/, /^unidade/]],
   ['produto', [/^nome$/, /^produto/, /nome do produto/]],
-  ['marca', [/marca/]],
+  ['marca', [/marca do produto/, /^marca$/, /marca/]],
   ['vendedor', [/propriet/, /^vendedor/]],
   ['valor', [/preco de venda/, /^valor/]],
   ['criado', [/data de criacao/]],
