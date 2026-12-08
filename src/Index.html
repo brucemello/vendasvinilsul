@@ -1791,7 +1791,7 @@ const MES_LONGO=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','
 
 function montarPipe(){
   const p=S.boot.pipeline||{linhas:[]};
-  S.pipe=(p.linhas||[]).map(r=>({lin:r[0]||'Transacional',tipo:r[1],fase:r[2]||'(sem fase)',st:r[3]||'Aberta',opp:r[4],uni:r[5]||'(sem unidade)',prod:r[6],mod:r[7]||'',marca:r[8]||'—',vend:r[9]||'(sem vendedor)',ges:r[10]||'(sem gestor)',v:+r[11]||0,q:+r[12]||1,criado:r[13]||'',fech:r[14]||'',dur:+r[15]||0,reg:r[16],uf:r[17],orig:r[18]||'(sem origem)',fat:r[19],cat:r[20]||'Equipamento'}));
+  S.pipe=(p.linhas||[]).map(r=>({lin:r[0]||'Transacional',tipo:r[1],fase:r[2]||'(sem fase)',st:r[3]||'Aberta',opp:r[4],uni:r[5]||'(sem unidade)',prod:r[6],mod:r[7]||'',marca:String(r[8]||'—').toUpperCase(),vend:r[9]||'(sem vendedor)',ges:r[10]||'(sem gestor)',v:+r[11]||0,q:+r[12]||1,criado:r[13]||'',fech:r[14]||'',dur:+r[15]||0,reg:r[16],uf:r[17],orig:r[18]||'(sem origem)',fat:r[19],cat:r[20]||'Equipamento'}));
   // marca de cada venda do funil (as NFs são Epson)
   S.marcaOppProd={}; S.pipe.forEach(r=>{ if(r.st==='Ganha') S.marcaOppProd[norm(r.opp)+'|'+norm(r.prod)]=r.marca; });
   // relatório de funil sem as fases ganhas (só abertas/perdidas): as ganhas vêm das vendas importadas dos últimos 12 meses,
