@@ -450,6 +450,8 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
         <div class="card"><h3>Por regional e unidade</h3><div class="hint">Regional pelas metas por filial</div><div class="tbl-wrap" id="fpRegTbl"></div></div>
         <div class="card"><h3>Por origem da oportunidade</h3><div class="hint">De onde vêm os negócios e quanto cada origem converte</div><div class="tbl-wrap" id="fpOrigTbl"></div></div>
       </div>
+      <div class="card mt"><div class="card-h"><div><h3>CMP × Funil</h3><div class="hint">O que foi faturado (relatório CMP, últimos 12 meses) cruzado com o funil pela oportunidade do Salesforce: mostra a conversão real e o que precisa ser corrigido no funil</div></div><button class="btn sm" onclick="exportarCSV('cmpfunil')">⬇ CSV</button></div>
+        <div class="grid g-kpi mt" id="cfKpis"></div><div class="tbl-wrap mt" id="cfTbl"></div></div>
       <div class="card mt"><h3>Por fase</h3><div class="hint">Oportunidades abertas em cada fase • clique na fase para listar as oportunidades</div><div class="tbl-wrap" id="fpFaseTbl"></div></div>
       <div class="card mt"><h3>Por volume (modelo)</h3><div class="hint">Unidades abertas, ganhas e perdidas por modelo • estoque disponível na última posição — ajuda a ver se o funil vai consumir o estoque</div><div class="tbl-wrap" id="fpModTbl"></div></div>
       <div class="card mt"><div class="card-h"><div><h3 id="fpOppTit">Oportunidades para cobrar</h3><div class="hint">Abertas, ordenadas por valor • atrasadas em vermelho</div></div>
@@ -1760,6 +1762,7 @@ function exportarCSV(qual){
   if(qual==='ranking'){ cab=['Vendedor','Gestor','Unidade','Faturamento','% total','NFs','Ticket','Clientes','Meta','Atingimento','Ultima venda','Dias sem venda']; linhas=(S.ultRanking||[]).map(r=>[r.n,r.ges,r.uni,r.v.toFixed(2),(r.sh*100).toFixed(1),r.nf,r.tk.toFixed(2),r.cli,r.meta??'',r.at!=null?(r.at*100).toFixed(1):'',r.ult,r.dias>=999?'':r.dias]); }
   else if(qual==='estoqueuni'){ const M=S.ultMatriz||{unis:[],linhas:[]}; cab=['Modelo','Linha'].concat(M.unis.flatMap(u=>[u+' disponivel',u+' outros'])).concat(['Total disponivel','Total outros']); linhas=M.linhas.map(x=>[x.modelo,x.linha].concat(M.unis.flatMap(u=>[(x.porUni[u]||{}).disp||0,(x.porUni[u]||{}).outros||0])).concat([x.disp,x.outros])); }
   else if(qual==='estoque'){ cab=['Modelo','Descricao','Linha','Status','Giro mes','Vendidos base','Disponivel','Outros locais','Cobertura meses','Demanda horizonte','Comprar agora','Funil ponderado (un)','Funil aberto (un)','Comprar pelo funil','Leitura funil','Preco medio','Valor compra agora','Meta ano (un)','Comprar ate fim do ano','Acaba em','Pedir ate','Ultima venda']; linhas=(S.ultEstoque||[]).map(x=>[x.modelo,x.descricao,x.linha,x.status,x.giro.toFixed(2),x.qBase,x.disp,x.outros,isFinite(x.cobertura)?x.cobertura.toFixed(1):'',x.demanda.toFixed(1),x.sugestao,x.funJan.toFixed(1),x.funil?x.funil.q:0,x.sugestaoFunil,x.leituraFunil||'',x.preco.toFixed(2),x.valorSugestao.toFixed(2),x.ano?x.ano.demanda.toFixed(1):'',x.ano?x.ano.comprar:'',x.ano?x.ano.acabaEm||'':'',x.ano?x.ano.pedirAte||'':'',x.ult]); }
+  else if(qual==='cmpfunil'){ cab=['Cliente','Oportunidade','Vendedor','Unidade','Maquinas','Data NF','NF','Faturado','Fase no funil','Situacao']; linhas=(S.ultCmpFunil||[]).map(o=>[o.cli,o.opp,o.vend,o.uni,o.mods.join(', '),o.d,o.nf,o.v.toFixed(2),o.faseF,o.situ]); }
   else if(qual==='metafunil'){ cab=['Vendedor','Meta','Rateio','Realizado','Falta','Conversao','Ticket','Oportunidades necessarias','Tem','Faltam gerar','Ponderado/falta']; linhas=(S.ultMetaFunilVend||[]).map(([v,x])=>[v,x.meta!=null?x.meta.toFixed(2):'',x.rateio?'sim':'',x.real.toFixed(2),x.gap!=null?x.gap.toFixed(2):'',x.conv!=null?(x.conv*100).toFixed(1):'',x.ticket?x.ticket.toFixed(2):'',x.oppsNec??'',x.tem,x.faltam??'',x.cob!=null?x.cob.toFixed(2):'']); }
   else if(qual==='funilvend'){ cab=['Vendedor','Abertas','Aberto','Ponderado','Atrasadas','Ganhas','Valor ganhas','Perdidas','Valor perdidas','Conversao valor','Ticket','Ciclo dias']; linhas=(S.ultFunilVend||[]).map(([k,s])=>[k,s.ab.length,s.vAb.toFixed(2),s.pond.toFixed(2),s.atras.length,s.ga.length,s.vGa.toFixed(2),s.pe.length,s.vPe.toFixed(2),s.conv!=null?(s.conv*100).toFixed(1):'',s.tk?s.tk.toFixed(2):'',s.ciclo!=null?Math.round(s.ciclo):'']); }
   else if(qual==='funilopps'){ cab=['Oportunidade','Vendedor','Gestor','Unidade','Regional','Maquinas','Fase','Chance','Fechamento','Dias atraso','Valor','Ponderado','Origem','Criada em']; linhas=(S.ultOppsLista||[]).map(o=>[o.opp,o.vend,o.ges,o.uni,o.reg,o.itens.join(', '),o.fase,(o.p*100).toFixed(0),o.fech,o.diasAtras||'',o.v.toFixed(2),o.pond.toFixed(2),o.orig,o.criado]); }
@@ -1796,11 +1799,14 @@ function montarPipe(){
   S.marcaOppProd={}; S.pipe.forEach(r=>{ if(r.st==='Ganha') S.marcaOppProd[norm(r.opp)+'|'+norm(r.prod)]=r.marca; });
   // relatório de funil sem as fases ganhas (só abertas/perdidas): as ganhas vêm das vendas importadas dos últimos 12 meses,
   // para a conversão, o ticket e as ganhas por vendedor/regional/modelo não ficarem vazios
+  // as ganhas vêm sempre do que foi FATURADO: relatório CMP (NFs) e, para a linha industrial (a Epson fatura direto), as vendas
+  // de representação. Fechado e ganho do funil não conta (pode nem vir no relatório).
   S.ganhasDeVendas=false;
-  if(S.pipe.length && !S.pipe.some(r=>r.st==='Ganha')){
+  if(S.pipe.length){
+    S.pipe=S.pipe.filter(r=>r.st!=='Ganha');
     const ini=addDias(hojeISO(),-365);
-    S.vendas.filter(v=>v.cat==='Equipamento'&&v.d>=ini).forEach(v=>{
-      S.pipe.push({lin:v.lin,tipo:'',fase:'Fechado e Ganho',st:'Ganha',opp:v.opp||(v.nf?'NF '+v.nf:v.cli+' '+v.d),uni:v.uni,prod:v.prod,mod:v.mod,marca:'EPSON',vend:v.vend,ges:v.ges,v:v.v,q:v.q||1,criado:'',fech:v.d,dur:0,reg:'',uf:v.uf,orig:'(vendas importadas)',fat:v.d,cat:'Equipamento',deVendas:true}); });
+    S.vendas.filter(v=>v.cat==='Equipamento'&&v.d>=ini&&(v.fonte==='NF'||v.lin==='Industrial')).forEach(v=>{
+      S.pipe.push({lin:v.lin,tipo:'',fase:'Fechado e Ganho',st:'Ganha',opp:v.opp||(v.nf?'NF '+v.nf:v.cli+' '+v.d),uni:v.uni,prod:v.prod,mod:v.mod,marca:'EPSON',vend:v.vend,ges:v.ges,v:v.v,q:v.q||1,criado:'',fech:v.d,dur:0,reg:'',uf:v.uf,orig:v.fonte==='NF'?'(faturado CMP)':'(representação)',fat:v.d,cat:'Equipamento',deVendas:true}); });
     S.ganhasDeVendas=S.pipe.some(r=>r.deVendas);
   }
 }
@@ -1842,7 +1848,7 @@ function renderFunil(){
   const opps=agruparOpps(filtrarPipe()), st=statsGrupo(opps), hoje=hojeISO();
   S.ultOppsFunil=opps;
   const nP=S.pipe.filter(r=>!r.deVendas);
-  $('fpInfo').innerHTML=(S.ganhasDeVendas?'<b>O relatório de funil importado não traz as oportunidades ganhas</b> (só abertas, perdidas e adiadas). Para a conversão e o ticket, as ganhas vêm das <b>vendas importadas dos últimos 12 meses</b>. ':'')+'Foto do funil de <b>'+dtbr(P.foto)+'</b> • '+num(nP.length)+' itens em '+num(new Set(nP.map(r=>r.opp)).size)+' oportunidades. Reimporte o relatório completo para atualizar (a foto anterior fica guardada; "Desfazer" volta para ela).';
+  $('fpInfo').innerHTML=(S.ganhasDeVendas?'<b>Ganhas = faturado</b>: relatório CMP (NFs) e, na linha industrial, as vendas de representação dos últimos 12 meses. O funil entra com as abertas, perdidas e adiadas. ':'')+'Foto do funil de <b>'+dtbr(P.foto)+'</b> • '+num(nP.length)+' itens em '+num(new Set(nP.map(r=>r.opp)).size)+' oportunidades. Reimporte o relatório completo para atualizar (a foto anterior fica guardada; "Desfazer" volta para ela).';
   // cobertura: ponderado ÷ meta que falta no ano
   const ano=+hoje.slice(0,4), mes=+hoje.slice(5,7), f=S.fp;
   const fm={ges:f.ges,vend:f.vend,uni:f.uni,uf:'',prod:'',lin:f.lin,cat:'Equipamento',reg:f.reg};
@@ -1898,8 +1904,31 @@ function renderFunil(){
   $('fpFaseTbl').innerHTML='<table class="t"><tr><th>Fase</th><th class="n">Chance</th><th class="n">Oport.</th><th class="n">Máquinas</th><th class="n">Valor</th><th class="n">% do aberto</th><th class="n">Ponderado</th><th class="n">Atrasadas</th><th class="n">Fecham este mês</th><th class="n">Idade média</th><th class="n">Ticket</th></tr>'+
     porFase.map(x=>{ const A=x.A, v=soma(A,o=>o.v); return '<tr><td><a href="#" onclick="S.fpFase='+x.i+';renderOppsFunil();$(\'fpOppTbl\').scrollIntoView({behavior:\'smooth\'});return false"><b>'+esc(x.nome)+'</b></a></td><td class="n">'+pct(probFase(x.nome,'Aberta'),0)+'</td><td class="n">'+A.length+'</td><td class="n">'+soma(A,o=>o.q)+'</td><td class="n">'+brl(v)+'</td><td class="n">'+pct(st.vAb?v/st.vAb:0,0)+'</td><td class="n">'+brl(soma(A,o=>o.pond))+'</td><td class="n">'+(A.filter(o=>o.atras).length?'<span class="tag bad">'+A.filter(o=>o.atras).length+'</span>':'0')+'</td><td class="n">'+A.filter(o=>String(o.fech).startsWith(hj.slice(0,7))).length+'</td><td class="n">'+Math.round(soma(A,o=>o.idade)/A.length)+'d</td><td class="n">'+brlC(v/A.length)+'</td></tr>'; }).join('')+'</table>';
   renderOppsFunil();
+  renderCmpFunil();
   renderMetaFunil();
   insightsFunil(st,porVend,porOrig,mods,falta);
+}
+/** cruza o faturado (CMP) com a foto do funil pela oportunidade */
+function renderCmpFunil(){
+  const f=S.fp, ini=addDias(hojeISO(),-365);
+  const esc0=v=>(!f.lin||v.lin===f.lin)&&(!f.uni||v.uni===f.uni)&&(!f.vend||v.vend===f.vend)&&(!f.ges||v.ges===f.ges)&&(!f.reg||regionalDe(v.lin,v.uni)===f.reg);
+  const cmp=S.vendas.filter(v=>v.fonte==='NF'&&v.cat==='Equipamento'&&v.d>=ini&&esc0(v));
+  const g=new Map(); cmp.forEach(v=>{ const k=v.opp?norm(v.opp):'NF '+v.nf; let o=g.get(k); if(!o){ o={k,opp:v.opp||'',nf:v.nf,cli:v.cli,vend:v.vend,uni:v.uni,d:v.d,v:0,q:0,mods:[]}; g.set(k,o); } o.v+=v.v; o.q+=v.q; if(v.d>o.d) o.d=v.d; if(o.mods.length<3&&!o.mods.includes(v.mod)) o.mods.push(v.mod); });
+  const fun={}; (S.pipe||[]).filter(r=>!r.deVendas).forEach(r=>{ fun[norm(r.opp)]={st:r.st,fase:r.fase,fech:r.fech}; });
+  const L=[...g.values()].map(o=>{ const x=o.opp?fun[norm(o.opp)]:null; o.situ=!o.opp?'sem oportunidade':!x?'ok':x.st==='Aberta'?'aberta no funil':'perdida/adiada no funil'; o.faseF=x?x.fase:''; return o; });
+  const per=agruparOpps((S.pipe||[]).filter(r=>!r.deVendas&&r.st==='Perdida'&&r.cat==='Equipamento'&&esc0(r)&&(!r.fech||r.fech>=ini)));
+  const conv=(L.length+per.length)?L.length/(L.length+per.length):null;
+  const grp=s=>L.filter(o=>o.situ===s);
+  const ab=grp('aberta no funil'), pe=grp('perdida/adiada no funil'), so=grp('sem oportunidade');
+  $('cfKpis').innerHTML=kpiHTML('Faturado CMP (12 meses)',brlC(soma(L,o=>o.v)),num(L.length)+' vendas • '+num(soma(L,o=>o.q))+' máquinas')+
+    kpiHTML('Conversão pelo CMP',conv!=null?pct(conv):'—',num(L.length)+' faturadas ÷ ('+num(L.length)+' + '+num(per.length)+' perdidas no funil)')+
+    kpiHTML('Faturadas e ainda abertas no funil',num(ab.length),ab.length?brlC(soma(ab,o=>o.v))+' • fechar como ganha no Salesforce':'nenhuma ✔')+
+    kpiHTML('Faturadas mas perdidas/adiadas',num(pe.length),pe.length?'fase errada no Salesforce':'nenhuma ✔')+
+    kpiHTML('Faturadas sem oportunidade',num(so.length),so.length?brlC(soma(so,o=>o.v))+' sem número de oportunidade no CMP':'todas com oportunidade ✔');
+  const prob=ab.concat(pe,so).sort((a,b)=>b.v-a.v); S.ultCmpFunil=prob;
+  const acao={'aberta no funil':'Fechar como ganha no Salesforce','perdida/adiada no funil':'Rever: foi faturada','sem oportunidade':'Vincular a uma oportunidade'};
+  $('cfTbl').innerHTML=prob.length?'<table class="t"><tr><th>Cliente / oportunidade</th><th>Vendedor</th><th>Máquinas</th><th class="c">NF</th><th class="n">Faturado</th><th>No funil</th><th>O que fazer</th></tr>'+
+    prob.slice(0,80).map(o=>'<tr><td><b>'+esc(o.cli||String(o.opp).split(' : ')[0])+'</b><div class="muted small">'+esc(o.opp||'—')+'</div></td><td>'+esc(o.vend)+'</td><td class="small">'+esc(o.mods.join(', '))+'</td><td class="c">'+dtbr(o.d)+'<div class="muted small">'+esc(o.nf||'')+'</div></td><td class="n">'+brl(o.v)+'</td><td>'+(o.faseF?esc(o.faseF):'<span class="muted">—</span>')+'</td><td><span class="tag '+(o.situ==='sem oportunidade'?'neu':o.situ==='aberta no funil'?'warn':'bad')+'">'+acao[o.situ]+'</span></td></tr>').join('')+'</table>'+(prob.length>80?'<div class="hint">Mostrando 80 de '+prob.length+' — exporte o CSV.</div>':''):'<div class="empty">Tudo que foi faturado bate com o funil ✔</div>';
 }
 function linTag(l){ return '<span class="tag '+(l==='Industrial'?'ind':'trans')+'">'+esc(l||'Transacional')+'</span>'; }
 function convTag(c){ if(c==null) return '<span class="muted">—</span>'; return '<span class="tag '+(c>=0.4?'good':c>=0.25?'warn':'bad')+'">'+pct(c,0)+'</span>'; }
@@ -2351,6 +2380,8 @@ const EXPLICA = [
   {g:'Estoque', r:/estoque . demanda/i, n:'Estoque × demanda', o:'Quanto da venda esperada nos próximos meses o estoque atual consegue atender.', c:'Para cada modelo, o menor valor entre disponível e demanda do horizonte, em reais, somado e dividido pela demanda total em reais.', u:'Abaixo de 100% significa que, sem comprar, vai faltar produto para vender o esperado.'},
   {g:'Estoque', r:/^ruptura . risco/i, n:'Ruptura • risco', o:'Quantos modelos já faltam (ruptura) e quantos vão faltar antes da reposição chegar (risco).', c:'Ruptura = modelo que vende e está com disponível zero. Risco = cobertura menor que o prazo de reposição + estoque de segurança.', u:'São os primeiros da lista de compra. Veja também as transferências entre filiais.'},
   {g:'Estoque', r:/^excesso . sem giro/i, n:'Excesso • sem giro', o:'Modelos com estoque acima do necessário e o valor parado.', c:'Excesso = cobertura acima do limite (padrão 6 meses). Sem giro = tem estoque e não vende há mais de 90 dias. Valor = unidades acima do limite × preço médio.', u:'Segure compras desses modelos e pense em campanha, demonstração ou transferência.'},
+  {g:'Funil', r:/^convers[aã]o pelo cmp/i, n:'Conversão pelo CMP', o:'Quanto do que foi decidido virou faturamento de verdade.', c:'Vendas faturadas no relatório CMP nos últimos 12 meses (uma por oportunidade ou NF) ÷ (faturadas + oportunidades perdidas no funil no mesmo período).', u:'É a taxa usada no "quanto funil preciso". Em todo o painel, as ganhas são o faturado (CMP + representação industrial), não o "fechado e ganho" do funil.'},
+  {g:'Funil', r:/^faturadas/i, n:'CMP × Funil', o:'Vendas faturadas que estão inconsistentes no Salesforce.', c:'Cruza a oportunidade da NF (CMP) com a foto do funil: ainda aberta = falta fechar como ganha; perdida/adiada = fase errada; sem oportunidade = NF sem vínculo no Salesforce.', u:'Use a lista para pedir aos vendedores que corrijam o Salesforce.'},
   {g:'Funil', r:/^quanto funil|^funil necess|^d[aá] para bater/i, n:'Funil necessário para a meta', o:'Quantas oportunidades precisam estar no funil para bater a meta.', c:'Falta vender = meta − realizado. Vendas necessárias = falta ÷ ticket médio das oportunidades ganhas. Oportunidades necessárias = vendas necessárias ÷ taxa de conversão (ganhas ÷ ganhas + perdidas). "Tem" = oportunidades abertas (todas as fases) com fechamento até o fim do período, atrasadas incluídas.', u:'Se faltam oportunidades, o vendedor precisa prospectar; se tem mas o ponderado é baixo, precisa avançar as fases.'},
   {g:'Estoque', r:/^comprar pelo funil/i, n:'Comprar pelo funil', o:'Quantas unidades comprar olhando as oportunidades abertas no Salesforce, e não só o histórico.', c:'Por modelo: unidades em oportunidades abertas nas fases Proposta enviada, Negociação, Análise financeira e Emissão/assinatura do contrato (configurável) × chance da fase, com fechamento até o fim da janela da compra (hoje + prazo de reposição + horizonte), + estoque de segurança − disponível. Atrasadas contam. Industrial fica de fora (sob encomenda).', u:'Compare com Comprar agora (pelo giro). "Funil pede mais" = há negociações que o estoque não cobre; "funil fraco" = o giro pede compra mas há poucas oportunidades; "sem funil" = estoque parado sem nenhuma oportunidade aberta.'},
   {g:'Estoque', r:/^resto de /i, n:'Resto do mês', o:'Quantas máquinas ainda devem ser vendidas até o fim do mês atual.', c:'Giro × (meta do mês ÷ ritmo) × dias que faltam ÷ dias do mês, somado por modelo (sem industrial).', u:'Um pedido feito hoje não chega neste mês: o que falta vender sai do estoque atual ou de transferência entre filiais.'},
