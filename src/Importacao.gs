@@ -492,11 +492,20 @@ function gravar_(p, origem, arquivo, opcoes) {
     }
     res.importacaoId = id;
     const origemTxt = origem + ' • ' + p.tipo + (p.tipo === 'ESTOQUE' && res.modo === 'PARCIAL' ? ' (parcial)' : '') +
-      (res.pipeline ? ' + pipeline (' + res.pipeline.linhas + ' linhas)' : '') + (p.tipo === 'FECHAMENTO' ? ' ' + res.mesRef : '') +
+      (res.pipeline ? ' + pipeline (' + res.pipeline.linhas + ' linhas, ' + res.pipeline.opps + ' oport., valor = aberto)' : '') + (p.tipo === 'FECHAMENTO' ? ' ' + res.mesRef : '') +
       (res.atualizadas ? ' • ' + res.atualizadas + ' atualizada(s)' : '');
-    appendRows_(SH.IMP, [[id, agora, origemTxt, arquivo, res.lidas, res.novas, res.duplicadas || 0, res.ignoradas || 0,
-      res.de || res.dataPosicao || res.mesRef || '', res.ate || res.dataPosicao || res.mesRef || '',
-      p.tipo === 'ESTOQUE' ? res.unidadesFinal : p.tipo === 'FECHAMENTO' ? res.valorTotal : (res.valorNovo || 0), Session.getActiveUser().getEmail()]]);
+    // funil completo: o histórico mostra o que entrou no pipeline (linhas, período de criação → fechamento e valor aberto),
+    // já que as ganhas não vêm mais no relatório (as vendas são o CMP)
+    let lidasH = res.lidas, deH = res.de || res.dataPosicao || res.mesRef || '', ateH = res.ate || res.dataPosicao || res.mesRef || '';
+    let valorH = p.tipo === 'ESTOQUE' ? res.unidadesFinal : p.tipo === 'FECHAMENTO' ? res.valorTotal : (res.valorNovo || 0);
+    if (res.pipeline) {
+      lidasH = p.pipeline.length;
+      const datas = p.pipeline.map(r => r[13]).filter(String).sort(), fechs = p.pipeline.map(r => r[14]).filter(String).sort();
+      if (!res.de) deH = datas[0] || ''; if (!res.ate) ateH = fechs[fechs.length - 1] || '';
+      if (!res.valorNovo) valorH = res.pipeline.valorAberto;
+    }
+    appendRows_(SH.IMP, [[id, agora, origemTxt, arquivo, lidasH, res.novas, res.duplicadas || 0, res.ignoradas || 0,
+      deH, ateH, valorH, Session.getActiveUser().getEmail()]]);
     if ((p.tipo === 'NF' || p.tipo === 'FUNIL') && (res.novas || res.atualizadas)) res.equipe = sincronizarEquipe();
     // vendedores que só aparecem no funil / fechamento do mês também entram no cadastro (para receber o acordado)
     const extras = p.tipo === 'FECHAMENTO' ? p.registros.map(r => [r.vendedor, r.unidade]) : (res.pipeline ? p.pipeline.map(r => [r[9], r[5]]) : []);
