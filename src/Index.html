@@ -1149,6 +1149,7 @@ function csvEqPlano(){ const L=[['Vendedor','Situacao','Unidade','Gestor','Fatur
 
 function renderMetas(){
   renderMetasFilial(); try{ renderEquipePlano(); }catch(e){ console.error(e); }
+  if(S.gridMetas) try{ renderGridMetas(); }catch(e){ console.error(e); }
   const proj=projecaoAno(); const c=infoCorte();
   if(!proj){ $('cenarios').innerHTML='<div class="empty">Importe a base para ver a projeção.</div>'; }
   else {
@@ -1174,9 +1175,13 @@ function renderMetas(){
   const ms=S.boot.metas||[]; const g=grupo(ms,m=>m.Ano+'|'+m.Nivel);
   $('resumoMetas').innerHTML = ms.length?'<table class="t"><tr><th>Ano</th><th>Nível</th><th class="n">Itens</th><th class="n">Meta anual</th><th>Atualizado</th></tr>'+[...g].sort().map(([k,a])=>{const [ano,niv]=k.split('|'); return '<tr><td>'+ano+'</td><td>'+niv+'</td><td class="n">'+new Set(a.map(x=>x.Nome)).size+'</td><td class="n">'+brl(soma(a,x=>+x.Meta_Valor||0))+'</td><td class="muted">'+esc(a[0].Atualizado_Em||'')+'</td></tr>';}).join('')+'</table>':'<div class="empty">Nenhuma meta cadastrada ainda.</div>';
 }
+/** filtros do topo que valem para o planejamento (não usa período nem produto) */
+function escopoPlan(v){ const f=S.f; return (!f.ges||v.ges===f.ges)&&(!f.vend||v.vend===f.vend)&&(!f.uni||v.uni===f.uni)&&(!f.uf||v.uf===f.uf)&&(!f.lin||v.lin===f.lin)&&(!f.reg||regionalDe(v.lin,v.uni)===f.reg); }
+function chaveFiltroPlan(){ const f=S.f; return ['ges','vend','uni','uf','lin','reg'].map(k=>f[k]||'').join('|'); }
+function descFiltroPlan(){ const f=S.f; return ['lin','reg','ges','vend','uni','uf'].filter(k=>f[k]).map(k=>k==='reg'?'Regional '+f[k]:f[k]).join(' • '); }
 function baseAnual(anoBase, lin){
   // retorna perfil mensal (12) e mapa por entidade para o ano base (só equipamentos; por linha se pedir); completa meses faltantes com projeção realista
-  const c=infoCorte(); const vs=S.vendas.filter(v=>v.y===anoBase&&v.cat==='Equipamento'&&(!lin||v.lin===lin));
+  const c=infoCorte(); const vs=S.vendas.filter(v=>v.y===anoBase&&v.cat==='Equipamento'&&(!lin||v.lin===lin)&&escopoPlan(v));
   const pm=Array(12).fill(0); vs.forEach(v=>pm[v.m-1]+=v.v);
   let fator=1, obs='';
   if(c && anoBase===c.y && !(c.m===12 && c.completo)){
@@ -1197,8 +1202,8 @@ function gerarProposta(){
   if(nivel==='Geral'){
     // geral = transacional + industrial, cada linha com a sua base, sazonalidade e crescimento
     const cr=id=>$(id).value===''?cresc:(+$(id).value||0)/100;
-    const L=[['Transacional',cr('mCrescT')],['Industrial',cr('mCrescI')]].map(([lin,c])=>{ const bl=baseAnual(anoBase,lin); const al=bl.total*(1+c); const pf=perfilDe(bl.pm); return {n:lin,c,base:bl.total,alvo:al,suav:pf.suav,m:pf.p.map(p=>Math.round(al*p/100)*100)}; });
-    S.gridMetas={ano,nivel:'Geral',porLinha:true,linhas:L.map(x=>({n:x.n,m:x.m}))};
+    const L=[['Transacional',cr('mCrescT')],['Industrial',cr('mCrescI')]].filter(([lin])=>!S.f.lin||S.f.lin===lin).map(([lin,c])=>{ const bl=baseAnual(anoBase,lin); const al=bl.total*(1+c); const pf=perfilDe(bl.pm); return {n:lin,c,base:bl.total,alvo:al,suav:pf.suav,m:pf.p.map(p=>Math.round(al*p/100)*100)}; });
+    S.gridMetas={ano,nivel:'Geral',porLinha:true,fkey:chaveFiltroPlan(),filtro:descFiltroPlan(),linhas:L.map(x=>({n:x.n,m:x.m}))};
     $('mBaseInfo').style.display='block';
     $('mBaseInfo').innerHTML=L.map(x=>'<b>'+x.n+'</b>: base '+anoBase+' '+brl(x.base)+' → meta '+ano+' com '+(x.c>=0?'+':'')+pct(x.c,1)+': <b>'+brl(x.alvo)+'</b>').join('<br>')+'<br><b>Total</b>: base '+brl(soma(L,x=>x.base))+' → <b>'+brl(soma(L,x=>x.alvo))+'</b> ('+(soma(L,x=>x.base)?((soma(L,x=>x.alvo)/soma(L,x=>x.base)-1)>=0?'+':'')+pct(soma(L,x=>x.alvo)/soma(L,x=>x.base)-1,1):'—')+'). Só equipamentos. Meses: '+(saz==='lin'?'1/12 da meta em cada mês':'proporcionais ao peso de cada mês no ano base')+'.'+(L.filter(x=>x.suav).map(x=>' '+x.n+' teve mês sem venda em '+anoBase+': sazonalidade suavizada (metade pelo histórico, metade 1/12) para nenhum mês ficar zerado.').join(''))+' Ao salvar, grava a meta por linha (transacional e industrial) e a geral (soma). '+(b.obs?esc(b.obs):'');
     return renderGridMetas();
@@ -1208,9 +1213,9 @@ function gerarProposta(){
   else {
     const campo={Gestor:'ges',Vendedor:'vend',Unidade:'uni',Linha:'lin'}[nivel];
     let nomes;
-    if(nivel==='Vendedor'){ nomes=vendCad().filter(v=>isTrue(v.Ativo)).map(v=>v.Nome); if(!nomes.length) nomes=[...new Set(b.vs.map(v=>v.vend))]; }
+    if(nivel==='Vendedor'){ nomes=vendCad().filter(v=>isTrue(v.Ativo)&&(!S.f.ges||v.Gestor===S.f.ges)&&(!S.f.uni||v.Unidade===S.f.uni)&&(!S.f.vend||v.Nome===S.f.vend)).map(v=>v.Nome); if(!nomes.length) nomes=[...new Set(b.vs.map(v=>v.vend))]; }
     else if(nivel==='Gestor'){ nomes=(S.boot.gestores||[]).filter(g=>isTrue(g.Ativo)).map(g=>g.Nome); if(!nomes.length) nomes=[...new Set(b.vs.map(v=>v.ges))]; }
-    else if(nivel==='Linha') nomes=['Transacional','Industrial'];
+    else if(nivel==='Linha') nomes=['Transacional','Industrial'].filter(l=>!S.f.lin||S.f.lin===l);
     else nomes=[...new Set(b.vs.map(v=>v.uni))];
     const tot=soma(b.vs,v=>v.v)||1;
     const shares=nomes.map(n=>[n, soma(b.vs.filter(v=>norm(v[campo])===norm(n)),v=>v.v)/tot]);
@@ -1218,7 +1223,7 @@ function gerarProposta(){
     ents = dist==='igual' || !s ? nomes.map(n=>[n,1/nomes.length]) : shares.map(([n,x])=>[n,x/s]);
     ents.sort((a,b)=>b[1]-a[1]);
   }
-  S.gridMetas={ano,nivel,linhas:ents.map(([n,sh])=>({n,m:perfil.map(p=>Math.round(alvo*sh*p/100)*100)}))};
+  S.gridMetas={ano,nivel,fkey:chaveFiltroPlan(),filtro:descFiltroPlan(),linhas:ents.map(([n,sh])=>({n,m:perfil.map(p=>Math.round(alvo*sh*p/100)*100)}))};
   $('mBaseInfo').style.display='block';
   $('mBaseInfo').innerHTML='Base '+anoBase+': <b>'+brl(b.total)+'</b> → meta '+ano+' com +'+pct(cresc,1)+': <b>'+brl(alvo)+'</b>. '+(b.obs?esc(b.obs):'')+(nivel!=='Geral'&&dist==='share'?' Distribuição pela participação de cada '+nivel.toLowerCase()+' no ano base (quem não vendeu fica com zero — ajuste manualmente).':'');
   renderGridMetas();
@@ -1242,8 +1247,11 @@ function renderGridMetas(){
   $('gridMetas').innerHTML='<table class="t"><tr><th>'+(un?'Modelo (unidades)':g.nivel)+'</th>'+MES.map(m=>'<th class="n">'+m+'</th>').join('')+'<th class="n">Total</th>'+(un?'<th class="n">Valor est.</th>':'')+'<th class="n">% </th><th></th></tr>'+
     g.linhas.map((l,i)=>{const t=soma(l.m); return '<tr><td>'+esc(l.n)+'</td>'+l.m.map((v,j)=>'<td class="edit"><input type="number" step="'+(un?1:1000)+'" min="0" style="width:'+(un?62:96)+'px;text-align:right" value="'+v+'" onchange="S.gridMetas.linhas['+i+'].m['+j+']=+this.value||0;renderGridMetas()"></td>').join('')+'<td class="n"><b>'+fmtT(t)+'</b></td>'+(un?'<td class="n">'+brlC(t*((g.precos||{})[l.n]||0))+'</td>':'')+'<td class="n">'+pct(tt?t/tt:0)+'</td><td><button class="btn ghost sm" title="Ajustar linha em %" onclick="ajustarLinha('+i+')">±%</button></td></tr>';}).join('')+
     '<tr style="background:var(--surface-2)"><td><b>Total</b></td>'+tm.map(v=>'<td class="n"><b>'+(un?num(v):brlC(v).replace('R$ ',''))+'</b></td>').join('')+'<td class="n"><b>'+fmtT(tt)+'</b></td>'+(un?'<td class="n"><b>'+brlC(valorTot)+'</b></td>':'')+'<td></td><td><button class="btn ghost sm" onclick="ajustarLinha(-1)">±%</button></td></tr></table>';
-  $('mInfo').textContent=g.linhas.length+' linha(s) • '+g.nivel+' • '+g.ano;
-  $('btnSalvarMetas').disabled=false;
+  const stale=g.fkey!==undefined&&g.fkey!==chaveFiltroPlan();
+  const parcialGeral=g.filtro&&/Geral|Modelo/.test(g.nivel)&&S.f&&(S.f.ges||S.f.vend||S.f.uni||S.f.uf||S.f.reg);
+  $('mInfo').innerHTML=g.linhas.length+' linha(s) • '+g.nivel+' • '+g.ano+(g.filtro?' • <b>filtro: '+esc(g.filtro)+'</b>':'')+(stale?' • <span style="color:var(--bad)">os filtros mudaram: clique em Gerar proposta de novo</span>':'');
+  $('btnSalvarMetas').disabled=stale||!!parcialGeral;
+  $('btnSalvarMetas').title=stale?'Os filtros mudaram depois da proposta':parcialGeral?'Meta '+g.nivel.toLowerCase()+' com filtro de gestor/vendedor/unidade/UF/regional não pode ser salva (seria só uma parte). Limpe esses filtros ou use o nível Gestor, Vendedor ou Unidade.':'';
 }
 function ajustarLinha(i){ const p=prompt('Ajustar em quantos %? (ex.: 10 ou -5)'); if(p===null) return; const f=1+(parseFloat(String(p).replace(',','.'))||0)/100;
   const un=S.gridMetas.nivel==='Modelo';
@@ -1260,7 +1268,7 @@ function gerarPropostaModelo(ano, anoBase, cresc, perfil, b){
   const porMod={}; vs.forEach(v=>{ const k=String(v.mod).toUpperCase(); porMod[k]=(porMod[k]||0)+v.q; });
   const ativos=Object.keys(porMod).filter(k=>{ const p=S.prodPorMod[k]; return !p || p.Ativo===''||p.Ativo===undefined||isTrue(p.Ativo); });
   const linhas=ativos.map(k=>({n:k,m:distribuirInteiro(Math.round(porMod[k]*b.fator*(1+cresc)),perfil)})).filter(l=>soma(l.m)>0).sort((a,b)=>soma(b.m)-soma(a.m));
-  S.gridMetas={ano,nivel:'Modelo',precos,linhas};
+  S.gridMetas={ano,nivel:'Modelo',precos,fkey:chaveFiltroPlan(),filtro:descFiltroPlan(),linhas};
   $('mBaseInfo').style.display='block';
   $('mBaseInfo').innerHTML='Unidades vendidas por modelo em '+anoBase+(b.fator>1.001?' (completado com a projeção: ×'+b.fator.toFixed(2).replace('.',',')+')':'')+' + '+pct(cresc,1)+', distribuídas pela sazonalidade. O valor estimado usa o preço médio de cada modelo. Essas metas em unidades alimentam a sugestão de compra em Estoque & compras.';
   renderGridMetas();
@@ -1269,15 +1277,17 @@ async function salvarMetasGrid(){
   const g=S.gridMetas; if(!g) return;
   const existe=(S.boot.metas||[]).some(m=>+m.Ano===g.ano&&(m.Nivel===g.nivel||(g.porLinha&&m.Nivel==='Linha')));
   if(existe && !confirm('Já existem metas de '+g.nivel+(g.porLinha?'/Linha':'')+' para '+g.ano+'. Substituir?')) return;
-  if(g.porLinha){ // geral separado por linha: grava as linhas e a geral (soma)
-    const lin=[], ger=[]; g.linhas.forEach(l=>l.m.forEach((v,i)=>lin.push({Nome:l.n,Mes:i+1,Meta_Valor:v})));
-    for(let i=0;i<12;i++) ger.push({Nome:'Geral',Mes:i+1,Meta_Valor:soma(g.linhas,l=>l.m[i])});
+  // com filtro, a proposta cobre só parte do nível: as metas das outras entidades do mesmo ano/nível são mantidas
+  const manter=(niv,nomes)=>(S.boot.metas||[]).filter(m=>+m.Ano===g.ano&&m.Nivel===niv&&!nomes.includes(m.Nome)).map(m=>({Nome:m.Nome,Mes:+m.Mes,Meta_Valor:+m.Meta_Valor||0,Meta_Qtd:+m.Meta_Qtd||0}));
+  if(g.porLinha){ // geral separado por linha: grava as linhas e a geral (soma das linhas)
+    const lin=manter('Linha',g.linhas.map(l=>l.n)), ger=[]; g.linhas.forEach(l=>l.m.forEach((v,i)=>lin.push({Nome:l.n,Mes:i+1,Meta_Valor:v})));
+    for(let i=0;i<12;i++) ger.push({Nome:'Geral',Mes:i+1,Meta_Valor:soma(lin.filter(x=>x.Mes===i+1),x=>x.Meta_Valor)});
     loading(true,'Salvando metas…');
     try{ await api('salvarMetas',g.ano,'Linha',lin); S.boot.metas=await api('salvarMetas',g.ano,'Geral',ger); toast('Metas de '+g.ano+' salvas: transacional, industrial e geral ✔'); renderMetas(); }catch(e){erro(e);} loading(false);
     return;
   }
   const un=g.nivel==='Modelo';
-  const linhas=[]; g.linhas.forEach(l=>l.m.forEach((v,i)=>linhas.push(un?{Nome:l.n,Mes:i+1,Meta_Qtd:v,Meta_Valor:Math.round(v*((g.precos||{})[l.n]||0))}:{Nome:l.n,Mes:i+1,Meta_Valor:v})));
+  const linhas=g.filtro?manter(g.nivel,g.linhas.map(l=>l.n)):[]; g.linhas.forEach(l=>l.m.forEach((v,i)=>linhas.push(un?{Nome:l.n,Mes:i+1,Meta_Qtd:v,Meta_Valor:Math.round(v*((g.precos||{})[l.n]||0))}:{Nome:l.n,Mes:i+1,Meta_Valor:v})));
   loading(true,'Salvando metas…');
   try{ S.boot.metas=await api('salvarMetas',g.ano,g.nivel,linhas); toast('Metas de '+g.ano+' salvas ✔'); renderMetas(); }catch(e){erro(e);} loading(false);
 }
