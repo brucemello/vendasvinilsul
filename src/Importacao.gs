@@ -608,7 +608,15 @@ function removerLinhasBase_(filtro) {
 /** Desfaz uma importação (remove as linhas daquele lote, de vendas ou de estoque). */
 function removerImportacao(importacaoId) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
-  try {
+  try { return removerImportacao_(importacaoId); } finally { lock.releaseLock(); }
+}
+/** desfaz vários lotes de uma vez */
+function removerImportacoes(ids) {
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try { let n = 0; (ids || []).forEach(id => { n += removerImportacao_(id); }); return n; } finally { lock.releaseLock(); }
+}
+function removerImportacao_(importacaoId) {
+  {
     let removidas = removerLinhasBase_(r => r[17] === importacaoId);
     const sh = sheet_(SH.EST);
     const n = sh.getLastRow() - 1;
@@ -628,5 +636,5 @@ function removerImportacao(importacaoId) {
       return r;
     }));
     return removidas;
-  } finally { lock.releaseLock(); }
+  }
 }

@@ -390,7 +390,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
           <label class="small muted" style="display:flex;gap:8px;align-items:center">Tipo de atualização <select id="modoEstoque" onchange="reanalisarEstoque()"><option value="COMPLETA">Estoque completo (substitui tudo)</option><option value="PARCIAL">Atualização pontual (só os itens do arquivo)</option></select></label>
           <span class="small muted" id="prevDataInfo"></span></div>
         <div class="row mt"><button class="btn pri" id="btnConfImp" onclick="confirmarImport()">✔ Confirmar importação</button><button class="btn" onclick="cancelarImport()">Cancelar</button></div></div>
-      <div class="card mt"><h3>Histórico de importações</h3><div class="hint">"Desfazer" remove da base todas as linhas daquele lote</div><div class="tbl-wrap" id="tblImp"></div></div>
+      <div class="card mt"><h3>Histórico de importações</h3><div class="hint">"Desfazer" remove da base todas as linhas daquele lote. Marque várias para desfazer de uma vez; filtre por tipo, situação ou nome do arquivo.</div><div class="tbl-wrap" id="tblImp"></div></div>
     </section>
 
     <!-- ================= CADASTROS ================= -->
@@ -1604,11 +1604,30 @@ async function gravarAuto(i){
 async function excluirAuto(i){ if(!confirm('Excluir esta automação?')) return; S.boot.automacoes.splice(i,1); loading(true); try{ await salvarAutos(); fecharModal(); }catch(e){erro(e);} loading(false); }
 
 /* ---------- IMPORTAR */
+function tipoImp(r){ const o=String(r.Origem||'').toUpperCase(); if(/FECHAMENTO/.test(o)) return 'Fechamento do mês'; if(/ESTOQUE/.test(o)) return 'Estoque'; if(/REPRES/.test(o)||/REPRESENTA/i.test(r.Arquivo)) return 'Representação'; if(/FUNIL/.test(o)) return 'Funil'; if(/CMP|NF|VENDA/.test(o)) return 'CMP / NF'; return (o.split('•')[1]||o||'Outro').trim(); }
+function impDesfazivel(r){ return !/^\[DESFEITA\]/.test(r.Arquivo) && (+r.Novas || /pipeline|FECHAMENTO/.test(r.Origem)); }
 function renderImport(){
-  const L=S.boot.importacoes||[];
-  $('tblImp').innerHTML=L.length?'<table class="t"><tr><th>Data/hora</th><th>Origem</th><th>Arquivo</th><th class="n">Lidas</th><th class="n">Novas</th><th class="n">Duplicadas</th><th>Período</th><th class="n">Valor novo</th><th></th></tr>'+
-    L.map(r=>'<tr><td>'+esc(r.Data_Hora)+'</td><td>'+esc(r.Origem)+'</td><td>'+esc(r.Arquivo)+'</td><td class="n">'+r.Linhas_Lidas+'</td><td class="n"><b>'+r.Novas+'</b></td><td class="n">'+r.Duplicadas+'</td><td>'+dtbr(String(r.Periodo_De).slice(0,10))+' → '+dtbr(String(r.Periodo_Ate).slice(0,10))+'</td><td class="n">'+(/ESTOQUE/.test(r.Origem)?num(r.Valor_Novo)+' un':brl(r.Valor_Novo))+'</td><td>'+(/^\[DESFEITA\]/.test(r.Arquivo)||(!+r.Novas&&!/pipeline|FECHAMENTO/.test(r.Origem))?'':'<button class="btn ghost sm danger" onclick="desfazer(\''+esc(r.Importacao_ID)+'\')">Desfazer</button>')+'</td></tr>').join('')+'</table>':'<div class="empty">Nenhuma importação ainda.</div>';
+  const T=S.boot.importacoes||[];
+  const fi=S.fImp||(S.fImp={tipo:'',sit:'ativas',q:'',sel:{}});
+  const tipos=[...new Set(T.map(tipoImp))].sort();
+  const L=T.filter(r=>(!fi.tipo||tipoImp(r)===fi.tipo)&&(fi.sit==='todas'||(fi.sit==='ativas')===!/^\[DESFEITA\]/.test(r.Arquivo))&&(!fi.q||norm(r.Arquivo+' '+r.Origem).includes(norm(fi.q))));
+  Object.keys(fi.sel).forEach(id=>{ if(!L.some(r=>r.Importacao_ID===id&&impDesfazivel(r))) delete fi.sel[id]; });
+  const ns=Object.keys(fi.sel).length, des=L.filter(impDesfazivel);
+  const barra='<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">'+
+    '<select onchange="S.fImp.tipo=this.value;renderImport()"><option value="">Todos os tipos</option>'+tipos.map(t=>'<option'+(t===fi.tipo?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select>'+
+    '<select onchange="S.fImp.sit=this.value;renderImport()">'+[['ativas','Só importadas (ativas)'],['desfeitas','Só desfeitas'],['todas','Todas']].map(([v,t])=>'<option value="'+v+'"'+(v===fi.sit?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
+    '<input type="search" placeholder="Buscar arquivo…" value="'+esc(fi.q)+'" onchange="S.fImp.q=this.value;renderImport()" style="min-width:200px">'+
+    '<span class="hint">'+L.length+' de '+T.length+' importação(ões)</span><span style="flex:1"></span>'+
+    '<button class="btn danger sm" '+(ns?'':'disabled')+' onclick="desfazerSel()">Desfazer selecionadas'+(ns?' ('+ns+')':'')+'</button></div>';
+  $('tblImp').innerHTML=barra+(L.length?'<table class="t"><tr><th style="width:28px">'+(des.length?'<input type="checkbox" title="Selecionar todas" '+(ns&&ns===des.length?'checked':'')+' onchange="selTodasImp(this.checked)">':'')+'</th><th>Data/hora</th><th>Tipo</th><th>Origem</th><th>Arquivo</th><th class="n">Lidas</th><th class="n">Novas</th><th class="n">Duplicadas</th><th>Período</th><th class="n">Valor novo</th><th></th></tr>'+
+    L.map(r=>{ const ok=impDesfazivel(r), id=esc(r.Importacao_ID); return '<tr'+(fi.sel[r.Importacao_ID]?' style="background:var(--surface-2)"':'')+'><td>'+(ok?'<input type="checkbox" '+(fi.sel[r.Importacao_ID]?'checked':'')+' onchange="selImp(\''+id+'\',this.checked)">':'')+'</td><td>'+esc(r.Data_Hora)+'</td><td>'+esc(tipoImp(r))+'</td><td>'+esc(r.Origem)+'</td><td>'+esc(r.Arquivo)+'</td><td class="n">'+r.Linhas_Lidas+'</td><td class="n"><b>'+r.Novas+'</b></td><td class="n">'+r.Duplicadas+'</td><td>'+dtbr(String(r.Periodo_De).slice(0,10))+' → '+dtbr(String(r.Periodo_Ate).slice(0,10))+'</td><td class="n">'+(/ESTOQUE/.test(r.Origem)?num(r.Valor_Novo)+' un':brl(r.Valor_Novo))+'</td><td>'+(ok?'<button class="btn ghost sm danger" onclick="desfazer(\''+id+'\')">Desfazer</button>':'')+'</td></tr>'; }).join('')+'</table>':'<div class="empty">'+(T.length?'Nenhuma importação com esses filtros.':'Nenhuma importação ainda.')+'</div>');
 }
+function selImp(id,on){ if(on) S.fImp.sel[id]=1; else delete S.fImp.sel[id]; renderImport(); }
+function selTodasImp(on){ const T=S.boot.importacoes||[]; S.fImp.sel={}; if(on){ const fi=S.fImp; T.filter(r=>(!fi.tipo||tipoImp(r)===fi.tipo)&&(fi.sit==='todas'||(fi.sit==='ativas')===!/^\[DESFEITA\]/.test(r.Arquivo))&&(!fi.q||norm(r.Arquivo+' '+r.Origem).includes(norm(fi.q)))&&impDesfazivel(r)).forEach(r=>S.fImp.sel[r.Importacao_ID]=1); } renderImport(); }
+async function desfazerSel(){ const ids=Object.keys(S.fImp.sel); if(!ids.length) return;
+  const nomes=(S.boot.importacoes||[]).filter(r=>S.fImp.sel[r.Importacao_ID]).map(r=>'• '+r.Data_Hora+' — '+r.Arquivo);
+  if(!confirm('Desfazer '+ids.length+' importação(ões)? Todas as linhas desses lotes saem da base:\n\n'+nomes.join('\n'))) return;
+  loading(true,'Desfazendo '+ids.length+' importação(ões)…'); try{ const n=await api('removerImportacoes',ids); S.fImp.sel={}; await recarregar(); ir('importar'); toast(n+' linha(s) removida(s) de '+ids.length+' importação(ões)'); }catch(e){erro(e);} loading(false); }
 const drop=$('drop');
 ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
 ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
