@@ -182,6 +182,31 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
 .t.alin input[type=text]{min-width:150px}.t.alin select{min-width:110px}
 .tag.trans{background:#fbf6b8;color:#5c5300}.tag.ind{background:#f6d5f3;color:#6e1466}
 .scn .v{font-size:22px;font-weight:700;margin-top:4px}
+
+/* ---------- chat Gemini por página */
+.chat-fab{position:fixed;right:22px;bottom:22px;z-index:60;width:54px;height:54px;border-radius:50%;border:0;background:var(--brand);color:#fff;font-size:24px;box-shadow:0 6px 20px rgba(16,24,40,.25);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.chat-fab:hover{transform:scale(1.05)}
+.chat-fab .bd{position:absolute;top:-4px;right:-4px;background:#e6b800;color:#222;font-size:10px;font-weight:700;border-radius:9px;padding:1px 6px}
+.chat-pn{position:fixed;right:22px;bottom:88px;z-index:61;width:420px;max-width:calc(100vw - 30px);height:600px;max-height:calc(100vh - 110px);background:var(--surface,#fff);border:1px solid var(--line,#e4e7ec);border-radius:14px;box-shadow:0 12px 40px rgba(16,24,40,.22);display:none;flex-direction:column;overflow:hidden}
+.chat-pn.on{display:flex}
+.chat-pn .hd{background:var(--brand);color:#fff;padding:12px 14px;display:flex;align-items:center;gap:8px}
+.chat-pn .hd b{font-size:14px}.chat-pn .hd .sub{font-size:11px;opacity:.75}
+.chat-pn .hd button{background:transparent;border:0;color:#fff;cursor:pointer;font-size:15px;opacity:.85;padding:2px 6px}
+.chat-pn .msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--bg)}
+.chat-pn .m{max-width:92%;padding:9px 12px;border-radius:12px;font-size:13px;line-height:1.5}
+.chat-pn .m.u{align-self:flex-end;background:var(--brand);color:#fff;border-bottom-right-radius:4px;white-space:pre-wrap}
+.chat-pn .m.a{align-self:flex-start;background:var(--surface,#fff);border:1px solid var(--line,#e4e7ec);border-bottom-left-radius:4px}
+.chat-pn .m.a table{font-size:12px;border-collapse:collapse;margin:6px 0}.chat-pn .m.a td,.chat-pn .m.a th{border:1px solid var(--line,#e4e7ec);padding:3px 6px}
+.chat-pn .m.a h2,.chat-pn .m.a h3{font-size:14px;margin:8px 0 4px}
+.chat-pn .m.err{color:var(--bad);border-color:var(--bad)}
+.chat-pn .sug{display:flex;flex-wrap:wrap;gap:6px}
+.chat-pn .sug button{border:1px solid var(--line,#d0d5dd);background:var(--surface,#fff);border-radius:14px;padding:5px 10px;font-size:12px;cursor:pointer;text-align:left}
+.chat-pn .sug button:hover{border-color:var(--brand)}
+.chat-pn .in{display:flex;gap:6px;padding:10px;border-top:1px solid var(--line,#e4e7ec);background:var(--surface,#fff)}
+.chat-pn .in textarea{flex:1;resize:none;height:42px;border:1px solid var(--line,#d0d5dd);border-radius:10px;padding:8px 10px;font-size:13px}
+.chat-pn .in button{border:0;background:var(--brand);color:#fff;border-radius:10px;padding:0 14px;cursor:pointer;font-weight:600}
+.chat-pn .in button:disabled{opacity:.5}
+@media print{.chat-fab,.chat-pn{display:none!important}}
 </style>
 </head>
 <body>
@@ -555,6 +580,10 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
 </div>
 
 <div class="modal-bg" id="modal"><div class="modal" id="modalBody"></div></div>
+<button class="chat-fab" id="chatFab" title="Assistente Gemini: pergunte sobre esta página" onclick="abrirChat()">💬</button>
+<div class="chat-pn" id="chatPn"><div class="hd"><span style="font-size:18px">✨</span><div style="flex:1"><b>Assistente Gemini</b><div class="sub" id="chatSub"></div></div><button title="Limpar conversa desta página" onclick="limparChat()">🗑</button><button title="Fechar" onclick="$('chatPn').classList.remove('on')">✕</button></div>
+<div class="msgs" id="chatMsgs"></div>
+<div class="in"><textarea id="chatIn" placeholder="Pergunte sobre esta página…" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();enviarChat();}"></textarea><button id="chatBtn" onclick="enviarChat()">Enviar</button></div></div>
 <div class="tour-bg" id="tourBg"><div class="tour-hl" id="tourHl"></div>
   <div class="tour-box" id="tourBox" role="dialog" aria-live="polite"><h4 id="tourTit"></h4><p id="tourTxt"></p>
     <div class="row"><span class="small muted" id="tourNum"></span><span class="sp"></span><button class="btn ghost sm" onclick="fecharTour()">Pular</button><button class="btn sm" id="tourPrev" onclick="passoTour(-1)">← Anterior</button><button class="btn pri sm" id="tourNext" onclick="passoTour(1)">Próximo →</button></div></div></div>
@@ -576,6 +605,7 @@ const MOCK = {
   salvarConfig: o => { Object.assign(DEMO.config, o); if (o.GEMINI_API_KEY) DEMO.config.geminiConfigurado = true; delete DEMO.config.GEMINI_API_KEY; return DEMO.config; },
   sincronizarEquipe: () => ({gestoresNovos:0,vendedoresNovos:0,gestores:DEMO.gestores,vendedores:DEMO.vendedores}),
   perguntarGemini: () => { throw new Error('Prévia: a análise com Gemini funciona depois de instalado no Apps Script.'); },
+  chatPagina: (pag,q,h,ctx) => { const c=JSON.parse(ctx); return {resposta:'## Prévia\nNo Apps Script o Gemini responde aqui. Contexto enviado da página **'+pag+'**: '+c.conteudoDaTela.length+' caracteres de tela'+(c.dadosAgregados?' + dados agregados':'')+'.',modelo:'preview'}; },
   testarGemini: () => { throw new Error('Disponível no Apps Script.'); }, listarModelosGemini: () => ['gemini-3.6-flash','gemini-3.5-flash','gemini-3.5-flash-lite'],
   testarAutomacao: () => 'Prévia: no Apps Script este teste envia o e-mail para você.', executarAutomacaoAgora: () => 'Prévia: disparo simulado.',
   previsualizarGrade: () => { throw new Error('Prévia: a importação funciona depois de instalado no Apps Script.'); },
@@ -760,6 +790,7 @@ function renderTudo(){
 }
 const TITULOS = {geral:'Visão geral',equipe:'Equipe & ranking',produtos:'Produtos & clientes',metas:'Metas & projeção',estoque:'Estoque & compras',funil:'Funil de vendas',fechamento:'Fechamento do mês',apresentacao:'Apresentação executiva',ia:'Análise com Gemini',automacoes:'Automações',importar:'Importar dados',cadastros:'Cadastros',config:'Configurações'};
 function ir(p){
+  S.pag=p; if($('chatPn')&&$('chatPn').classList.contains('on')) renderChat();
   document.querySelectorAll('.nav a').forEach(a=>a.classList.toggle('on',a.dataset.p===p));
   document.querySelectorAll('.page').forEach(s=>s.classList.toggle('on',s.id==='p-'+p));
   $('pageTitle').textContent=TITULOS[p];
@@ -1566,6 +1597,62 @@ async function perguntarIA(){
   catch(e){ $('iaOut').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>'; $('iaStatus').textContent=''; }
   $('btnIA').disabled=false;
 }
+/* ---------- CHAT GEMINI POR PÁGINA */
+const CHAT_SUG={
+  geral:['Resuma o desempenho do período','Onde estou abaixo da meta e por quê?','Compare com o mesmo período do ano passado'],
+  equipe:['Quem precisa de atenção e por quê?','Quem são os destaques do período?','Monte uma pauta de 1:1 com os vendedores abaixo da meta'],
+  produtos:['Quais modelos puxam o resultado?','Quais clientes compraram menos que o habitual?','Onde há concentração de risco em poucos clientes?'],
+  metas:['Vou bater a meta do ano? Qual o cenário mais provável?','Quais regionais estão mais atrasadas?','Quanto preciso vender por mês daqui até dezembro?'],
+  estoque:['O que devo comprar agora e quanto?','Onde tenho excesso de estoque?','Que transferências entre locais fazem sentido?'],
+  funil:['Quais oportunidades priorizar este mês?','Onde o funil está fraco para a meta?','Quais vendedores têm funil parado ou vencido?'],
+  fechamento:['O que é realista fechar este mês?','Quais oportunidades estão em risco?','Monte a cobrança por vendedor'],
+  apresentacao:['Sugira os destaques para a apresentação','Escreva uma mensagem de abertura para a reunião'],
+  ia:['Faça um diagnóstico geral do negócio'],
+  automacoes:['Quais automações eu deveria ter e com que frequência?','Explique o que cada automação faz'],
+  importar:['As importações estão consistentes?','Tem algo estranho no histórico de importações?'],
+  cadastros:['Tem cadastro incompleto ou inconsistente?','Quais vendedores estão sem gestor ou unidade?'],
+  config:['Explique as configurações desta tela']
+};
+S.chats={};
+function chatAtual(){ const p=S.pag||'geral'; return S.chats[p]||(S.chats[p]=[]); }
+function abrirChat(){ $('chatPn').classList.add('on'); renderChat(); setTimeout(()=>$('chatIn').focus(),50); }
+function limparChat(){ S.chats[S.pag||'geral']=[]; renderChat(); }
+function renderChat(){
+  const p=S.pag||'geral', L=chatAtual();
+  $('chatSub').textContent=(TITULOS[p]||p)+(['geral','equipe','produtos','metas','estoque','ia'].includes(p)?' • '+descFiltro():'');
+  const ola='<div class="m a">Olá! Eu vejo o que está na tela de <b>'+esc(TITULOS[p]||p)+'</b>'+(['geral','equipe','produtos','metas','estoque','ia'].includes(p)?', com os filtros aplicados,':'')+' e respondo sobre ela. Pergunte o que quiser ou escolha uma sugestão:</div>'+
+    '<div class="sug">'+(CHAT_SUG[p]||[]).map(q=>'<button onclick="enviarChat(this.textContent)">'+esc(q)+'</button>').join('')+'</div>';
+  $('chatMsgs').innerHTML=ola+L.map(m=>'<div class="m '+(m.r==='u'?'u':'a')+(m.err?' err':'')+'">'+(m.r==='u'?esc(m.t):m.pend?'<span class="spin" style="width:16px;height:16px;display:inline-block;vertical-align:middle"></span> <span class="muted">Analisando a página…</span>':m.err?esc(m.t):md(m.t))+'</div>').join('');
+  $('chatMsgs').scrollTop=$('chatMsgs').scrollHeight;
+}
+/** texto do que está visível na página (tabelas, KPIs, avisos), sem CNPJ/CPF */
+function textoPagina(p){
+  const sec=$('p-'+p); if(!sec) return '';
+  const clone=sec.cloneNode(true);
+  clone.querySelectorAll('script,style,canvas,svg,button,.no-ia').forEach(e=>e.remove());
+  clone.querySelectorAll('input,select,textarea').forEach(e=>{ let v=''; if(e.tagName==='SELECT'){ const o=sec.querySelector('#'+CSS.escape(e.id||'__')); v=o&&o.selectedOptions[0]?o.selectedOptions[0].text:''; } else { const o=e.id?sec.querySelector('#'+CSS.escape(e.id)):null; v=(o||e).value||e.getAttribute('value')||''; } e.replaceWith(document.createTextNode(v?' ['+v+'] ':'')); });
+  clone.querySelectorAll('tr').forEach(tr=>{ tr.querySelectorAll('td,th').forEach(c=>c.append(' | ')); tr.append('\n'); });
+  document.body.appendChild(clone); clone.style.cssText='position:absolute;left:-99999px;top:0;width:1400px;display:block';
+  let t=clone.innerText; clone.remove();
+  t=t.replace(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/g,'[CNPJ]').replace(/\d{3}\.\d{3}\.\d{3}-\d{2}/g,'[CPF]').replace(/[ \t]+/g,' ').replace(/\n\s*\n+/g,'\n');
+  return t.length>60000?t.slice(0,60000)+'\n…(texto da página cortado)':t;
+}
+function contextoChat(p){
+  const ctx={pagina:TITULOS[p]||p, hoje:S.boot.hoje, dadosAte:S.corte, empresa:S.boot.config.EMPRESA, conteudoDaTela:textoPagina(p)};
+  if(['geral','equipe','produtos','metas','estoque','ia'].includes(p)){ ctx.filtros=descFiltro(); try{ ctx.dadosAgregados=contextoIA(); }catch(e){} }
+  return ctx;
+}
+async function enviarChat(q){
+  q=(q||$('chatIn').value).trim(); if(!q) return;
+  if(temGAS && !S.boot.config.geminiConfigurado) return toast('Configure a chave do Gemini em Configurações',true);
+  const p=S.pag||'geral', L=chatAtual(); $('chatIn').value='';
+  const hist=L.filter(m=>!m.pend&&!m.err).slice(-8).map(m=>({r:m.r,t:String(m.t).slice(0,6000)}));
+  L.push({r:'u',t:q}); const pend={r:'a',pend:true}; L.push(pend); renderChat(); $('chatBtn').disabled=true;
+  try{ const r=await api('chatPagina',TITULOS[p]||p,q,JSON.stringify(hist),JSON.stringify(contextoChat(p))); pend.pend=false; pend.t=r.resposta; }
+  catch(e){ pend.pend=false; pend.err=true; pend.t=e.message; }
+  $('chatBtn').disabled=false; if((S.pag||'geral')===p) renderChat();
+}
+
 function copiarIA(){ navigator.clipboard.writeText($('iaOut').innerText).then(()=>toast('Resposta copiada')); }
 function md(t){
   let h=esc(t||'');
