@@ -2,7 +2,7 @@
  * Painel de Gestão de Vendas — Epson | Vinisul
  * Núcleo: estrutura da planilha, menu, web app e API de dados para o painel.
  */
-const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.7.1' };
+const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.8.0' };
 
 const SH = {
   BASE: 'Base_Vendas', IMP: 'Importacoes', GES: 'Gestores', VEN: 'Vendedores', MET: 'Metas',
@@ -328,7 +328,8 @@ function lerVendasPlanilha_() {
         r[1] instanceof Date ? fmtDate_(r[1]) : String(r[1]).slice(0, 10),
         String(r[4]), String(r[5]), String(r[6]), String(r[7]), String(r[8]), String(r[9]), String(r[10]),
         Number(r[11]) || 0, Number(r[13]) || 0, String(r[14]).trim(), String(r[15]), String(r[16]), String(r[17]),
-        lin, String(r[20] || 'NF'), cat, mod, String(r[23] || ''), mot
+        lin, String(r[20] || 'NF'), cat, mod, String(r[23] || ''), mot, String(r[0]),
+        r[18] instanceof Date ? fmtDT_(r[18]) : String(r[18] || '')
       ];
     });
 }

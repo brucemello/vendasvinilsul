@@ -617,6 +617,7 @@ const MOCK = {
   salvarConfig: o => { Object.assign(DEMO.config, o); if (o.GEMINI_API_KEY) DEMO.config.geminiConfigurado = true; delete DEMO.config.GEMINI_API_KEY; return DEMO.config; },
   sincronizarEquipe: () => ({gestoresNovos:0,vendedoresNovos:0,gestores:DEMO.gestores,vendedores:DEMO.vendedores}),
   perguntarGemini: () => { throw new Error('Prévia: a análise com Gemini funciona depois de instalado no Apps Script.'); },
+  removerVendas: (ch) => { const n=DEMO.vendas.length; DEMO.vendas=DEMO.vendas.filter(r=>!ch.includes(r[20])); return n-DEMO.vendas.length; },
   chatPagina: (pag,q,h,ctx) => { const c=JSON.parse(ctx); return {resposta:'## Prévia\nNo Apps Script o Gemini responde aqui. Contexto enviado da página **'+pag+'**: '+c.conteudoDaTela.length+' caracteres de tela'+(c.dadosAgregados?' + dados agregados':'')+'.',modelo:'preview'}; },
   testarGemini: () => { throw new Error('Disponível no Apps Script.'); }, listarModelosGemini: () => ['gemini-3.6-flash','gemini-3.5-flash','gemini-3.5-flash-lite'],
   testarAutomacao: () => 'Prévia: no Apps Script este teste envia o e-mail para você.', executarAutomacaoAgora: () => 'Prévia: disparo simulado.',
@@ -656,7 +657,7 @@ async function recarregar(){
 }
 function aplicarBoot(b){
   S.boot = b;
-  S.vendas = b.vendas.map(r => ({ d:r[0], y:+r[0].slice(0,4), m:+r[0].slice(5,7), vend:r[1], ges:r[2]||'(sem gestor)', uni:r[3]||'(sem unidade)', uf:r[4]||'—', prod:r[5], cod:r[6], nf:r[7], q:+r[8]||0, v:+r[9]||0, cli:r[10], cnpj:r[11], opp:r[12], imp:r[13], lin:r[14]||'Transacional', fonte:r[15]||'NF', cat:r[16]||'Equipamento', mod:r[17]||'', fase:r[18]||'', mot:r[19]||'' }));
+  S.vendas = b.vendas.map(r => ({ d:r[0], y:+r[0].slice(0,4), m:+r[0].slice(5,7), vend:r[1], ges:r[2]||'(sem gestor)', uni:r[3]||'(sem unidade)', uf:r[4]||'—', prod:r[5], cod:r[6], nf:r[7], q:+r[8]||0, v:+r[9]||0, cli:r[10], cnpj:r[11], opp:r[12], imp:r[13], lin:r[14]||'Transacional', fonte:r[15]||'NF', cat:r[16]||'Equipamento', mod:r[17]||'', fase:r[18]||'', mot:r[19]||'', ch:r[20]||'', impEm:r[21]||'' }));
   // data de corte = última venda até hoje (vendas com data futura, ex.: fechamento previsto na representação, não contam como corte)
   const hj=String(S.boot.hoje||'').slice(0,10)||new Date().toISOString().slice(0,10);
   S.corte = S.vendas.reduce((m,v)=>v.d>m&&v.d<=hj?v.d:m,'') || S.vendas.reduce((m,v)=>v.d>m?v.d:m,'');
@@ -2739,9 +2740,36 @@ function explicar(titulo, valor, detalhe){
   const blocoValor=valor?'<div class="card kpi" style="box-shadow:none;margin-bottom:12px"><div class="l">'+esc(titulo)+'</div><div class="v">'+valor+'</div><div class="d">'+(detalhe||'')+'</div></div>':'';
   $('modalBody').innerHTML='<div class="row"><h3 style="margin:0">'+(e?esc(e.n):esc(titulo))+'</h3><span class="sp"></span><button class="btn sm" onclick="fecharModal()">✕</button></div><div class="mt">'+blocoValor+
     (e?'<p><b>O que é.</b> '+e.o+'</p><p><b>Como é calculado.</b> '+e.c+'</p><p><b>Como usar.</b> '+e.u+'</p>':'<p class="muted">Sem explicação cadastrada para este item.</p>')+
-    '</div><div class="row mt"><span class="sp"></span><button class="btn" onclick="abrirGlossario()">📖 Ver glossário completo</button></div>';
-  $('modal').classList.add('on');
+    '</div>'+(['geral','equipe','produtos','metas'].includes(S.pag||'geral')?'<div id="rastreio" class="mt"></div>':'')+
+    '<div class="row mt">'+(['geral','equipe','produtos','metas'].includes(S.pag||'geral')?'<button class="btn" id="btnRastreio" onclick="rastrear()">🔎 Rastrear os registros deste número</button>':'')+'<span class="sp"></span><button class="btn" onclick="abrirGlossario()">📖 Ver glossário completo</button></div>';
+  $('modal').querySelector('.modal').style.maxWidth=''; $('modal').classList.add('on');
 }
+/* ---------- RASTREIO (auditoria): de onde vem cada venda que compõe os números da tela */
+function rastrear(){
+  const vs=filtrar().slice().sort((a,b)=>b.v-a.v), hj=String(S.boot.hoje||'').slice(0,10);
+  const imps=new Map((S.boot.importacoes||[]).map(r=>[r.Importacao_ID,r]));
+  const fonteN=v=>v.fonte==='NF'?'CMP (NF)':'Representação';
+  const futuras=vs.filter(v=>v.d>hj), semNF=vs.filter(v=>v.fonte==='NF'&&!v.nf);
+  const porImp=[...grupo(vs,v=>v.imp)].map(([id,a])=>{ const r=imps.get(id)||{}; return {id,arq:r.Arquivo||'(importação não encontrada no histórico)',quando:r.Data_Hora||a[0].impEm||'',quem:r.Usuario||'',n:a.length,v:soma(a,v=>v.v)}; }).sort((a,b)=>b.v-a.v);
+  S._ras={vs,sel:{}};
+  const lin=v=>{ const r=imps.get(v.imp)||{}; const alerta=[v.d>hj?'data futura':'',v.fonte==='NF'&&!v.nf?'sem NF':''].filter(Boolean);
+    return '<tr'+(alerta.length?' style="background:#fff7e6"':'')+'><td>'+(v.ch?'<input type="checkbox" onchange="if(this.checked)S._ras.sel[\''+esc(v.ch)+'\']=1;else delete S._ras.sel[\''+esc(v.ch)+'\'];$(\'btnExcl\').disabled=!Object.keys(S._ras.sel).length">':'')+'</td><td>'+dtbr(v.d)+(alerta.length?' <span class="tag" style="background:#f9eeda;color:#8a5a00">'+alerta.join(', ')+'</span>':'')+'</td><td>'+esc(v.nf||'—')+'</td><td class="small">'+esc(v.opp||'—')+'</td><td>'+esc(v.cli)+'</td><td>'+esc(v.vend)+'</td><td>'+esc(v.uni)+'</td><td>'+esc(String(v.prod).slice(0,40))+'</td><td>'+fonteN(v)+'</td><td>'+esc(v.lin)+'</td><td class="n">'+num(v.q)+'</td><td class="n"><b>'+brl(v.v)+'</b></td><td class="small" title="'+esc(v.imp)+'">'+esc(String(r.Arquivo||v.imp).slice(0,38))+'<br><span class="muted">'+esc(r.Data_Hora||v.impEm||'')+'</span></td></tr>'; };
+  $('rastreio').innerHTML='<h4 style="margin:0 0 6px">🔎 Rastreio: '+vs.length+' registro(s), '+brl(soma(vs,v=>v.v))+'</h4><div class="small muted">Filtros da tela: '+esc(descFiltro())+'. Cada linha é um item gravado na aba Base_Vendas, com o arquivo e a importação de onde veio.</div>'+
+    (futuras.length||semNF.length?'<div class="banner warn small mt">'+(futuras.length?'<b>'+futuras.length+' registro(s) com data futura</b> ('+brl(soma(futuras,v=>v.v))+'): venda que ainda não aconteceu, normalmente data prevista de fechamento no relatório de origem. ':'')+(semNF.length?'<b>'+semNF.length+' item(ns) do CMP sem número de NF.</b> ':'')+'Confira no arquivo de origem.</div>':'')+
+    '<table class="t mt"><tr><th>Veio da importação</th><th>Quando</th><th>Quem importou</th><th class="n">Itens</th><th class="n">Valor</th></tr>'+porImp.map(r=>'<tr><td>'+esc(r.arq)+'<div class="small muted">'+esc(r.id)+'</div></td><td>'+esc(r.quando)+'</td><td class="small">'+esc(r.quem)+'</td><td class="n">'+r.n+'</td><td class="n">'+brl(r.v)+'</td></tr>').join('')+'</table>'+
+    '<div class="tbl-wrap mt" style="max-height:360px"><table class="t"><tr><th></th><th>Data</th><th>NF</th><th>Oportunidade</th><th>Cliente</th><th>Vendedor</th><th>Unidade</th><th>Produto</th><th>Fonte</th><th>Linha</th><th class="n">Qtd</th><th class="n">Valor</th><th>Arquivo / importado em</th></tr>'+vs.slice(0,500).map(lin).join('')+'</table></div>'+(vs.length>500?'<div class="small muted">Mostrando os 500 maiores; o CSV traz todos.</div>':'')+
+    '<div class="row mt"><button class="btn ghost sm" onclick="csvRastreio()">⬇ CSV do rastreio</button><span class="sp"></span><button class="btn danger sm" id="btnExcl" disabled onclick="excluirRastreio()">🗑 Excluir selecionados da base</button></div>'+
+    '<div class="hint">Excluir tira só os itens marcados da base (fica registrado no histórico de importações). Se a venda voltar no próximo arquivo importado, ela entra de novo: corrija também no relatório de origem.</div>';
+  $('btnRastreio').style.display='none'; $('modal').querySelector('.modal').style.maxWidth='1200px';
+}
+function csvRastreio(){ const imps=new Map((S.boot.importacoes||[]).map(r=>[r.Importacao_ID,r]));
+  const L=[['Data','NF','Oportunidade','Cliente','CNPJ','Vendedor','Gestor','Unidade','UF','Produto','Modelo','Fonte','Linha','Categoria','Qtd','Valor','Importacao_ID','Arquivo','Importado_em','Chave']].concat((S._ras.vs||[]).map(v=>{ const r=imps.get(v.imp)||{}; return [v.d,v.nf,v.opp,v.cli,v.cnpj,v.vend,v.ges,v.uni,v.uf,v.prod,v.mod,v.fonte,v.lin,v.cat,v.q,String(v.v).replace('.',','),v.imp,r.Arquivo||'',r.Data_Hora||v.impEm,v.ch]; }));
+  const csv='\ufeff'+L.map(r=>r.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(';')).join('\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='rastreio_vendas.csv'; a.click(); }
+async function excluirRastreio(){ const ch=Object.keys(S._ras.sel); if(!ch.length) return;
+  const it=S._ras.vs.filter(v=>S._ras.sel[v.ch]);
+  const motivo=prompt('Excluir '+ch.length+' registro(s) da base ('+brl(soma(it,v=>v.v))+'):\n\n'+it.slice(0,8).map(v=>'• '+dtbr(v.d)+' — '+v.cli+' — '+String(v.prod).slice(0,30)+' — '+brl(v.v)).join('\n')+'\n\nEssa exclusão não tem "Desfazer". Escreva o motivo para confirmar:');
+  if(!motivo||!motivo.trim()) return;
+  loading(true,'Excluindo…'); try{ const n=await api('removerVendas',ch,motivo.trim()); fecharModal(); await recarregar(); toast(n+' registro(s) excluído(s) da base'); }catch(e){erro(e);} loading(false); }
 function explicarCard(el){ const card=el.closest('.card'); const l=card.querySelector('.l span'); if(l) explicar(l.textContent, card.querySelector('.v').innerHTML, card.querySelector('.d').innerHTML); else explicar(card.querySelector('h3').textContent); }
 function abrirGlossario(filtro){
   const grupos=['Termos','Vendas','Metas','Clientes','Equipe','Estoque','Gráficos'];

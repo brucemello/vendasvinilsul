@@ -638,3 +638,17 @@ function removerImportacao_(importacaoId) {
     return removidas;
   }
 }
+
+/** Exclui registros específicos da base (auditoria pelo rastreio do painel). Grava no log de importações. */
+function removerVendas(chaves, motivo) {
+  chaves = (chaves || []).map(String).filter(String);
+  if (!chaves.length) return 0;
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const set = {}; chaves.forEach(c => set[c] = 1);
+    const n = removerLinhasBase_(r => set[String(r[0])]);
+    if (n) appendRows_(SH.IMP, [['DEL-' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd-HHmmss'), fmtDT_(new Date()),
+      'Exclusão manual (rastreio)', '[EXCLUSÃO] ' + String(motivo || '').slice(0, 200), n, 0, 0, 0, '', '', 0, Session.getActiveUser().getEmail()]]);
+    return n;
+  } finally { lock.releaseLock(); }
+}
