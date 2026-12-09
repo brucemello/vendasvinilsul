@@ -1622,7 +1622,7 @@ function renderChat(){
   $('chatSub').textContent=(TITULOS[p]||p)+(['geral','equipe','produtos','metas','estoque','ia'].includes(p)?' • '+descFiltro():'');
   const ola='<div class="m a">Olá! Eu vejo o que está na tela de <b>'+esc(TITULOS[p]||p)+'</b>'+(['geral','equipe','produtos','metas','estoque','ia'].includes(p)?', com os filtros aplicados,':'')+' e respondo sobre ela. Pergunte o que quiser ou escolha uma sugestão:</div>'+
     '<div class="sug">'+(CHAT_SUG[p]||[]).map(q=>'<button onclick="enviarChat(this.textContent)">'+esc(q)+'</button>').join('')+'</div>';
-  $('chatMsgs').innerHTML=ola+L.map(m=>'<div class="m '+(m.r==='u'?'u':'a')+(m.err?' err':'')+'">'+(m.r==='u'?esc(m.t):m.pend?'<span class="spin" style="width:16px;height:16px;display:inline-block;vertical-align:middle"></span> <span class="muted">Analisando a página…</span>':m.err?esc(m.t):md(m.t))+'</div>').join('');
+  $('chatMsgs').innerHTML=ola+L.map(m=>'<div class="m '+(m.r==='u'?'u':'a')+(m.err?' err':'')+'">'+(m.r==='u'?esc(m.t):m.pend?'<span class="spin" style="width:16px;height:16px;display:inline-block;vertical-align:middle"></span> <span class="muted">Analisando a página…</span>':m.err?esc(m.t)+'<div style="margin-top:6px"><button class="btn ghost sm" onclick="tentarChat()">↻ Tentar de novo</button></div>':md(m.t))+'</div>').join('');
   $('chatMsgs').scrollTop=$('chatMsgs').scrollHeight;
 }
 /** texto do que está visível na página (tabelas, KPIs, avisos), sem CNPJ/CPF */
@@ -1642,6 +1642,7 @@ function contextoChat(p){
   if(['geral','equipe','produtos','metas','estoque','ia'].includes(p)){ ctx.filtros=descFiltro(); try{ ctx.dadosAgregados=contextoIA(); }catch(e){} }
   return ctx;
 }
+function tentarChat(){ const L=chatAtual(); const i=L.map(m=>m.r).lastIndexOf('u'); if(i<0) return; const q=L[i].t; L.splice(i); enviarChat(q); }
 async function enviarChat(q){
   q=(q||$('chatIn').value).trim(); if(!q) return;
   if(temGAS && !S.boot.config.geminiConfigurado) return toast('Configure a chave do Gemini em Configurações',true);
