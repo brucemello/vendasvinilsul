@@ -178,6 +178,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
 .mf-ind th.cab,.mf-ind tr.tot td{background:#e07ad8}
 .mf-tbl td.q input{width:118px;text-align:right}
 .mf-tbl .real{font-size:11px;color:var(--ink-3);margin-top:2px;white-space:nowrap}
+.real.lk{cursor:pointer;text-decoration:underline dotted}.real.lk:hover{color:var(--pri,#1a56db)!important}
 .t.alin input[type=text]{min-width:150px}.t.alin select{min-width:110px}
 .tag.trans{background:#fbf6b8;color:#5c5300}.tag.ind{background:#f6d5f3;color:#6e1466}
 .scn .v{font-size:22px;font-weight:700;margin-top:4px}
@@ -613,7 +614,7 @@ async function recarregar(){
 }
 function aplicarBoot(b){
   S.boot = b;
-  S.vendas = b.vendas.map(r => ({ d:r[0], y:+r[0].slice(0,4), m:+r[0].slice(5,7), vend:r[1], ges:r[2]||'(sem gestor)', uni:r[3]||'(sem unidade)', uf:r[4]||'—', prod:r[5], cod:r[6], nf:r[7], q:+r[8]||0, v:+r[9]||0, cli:r[10], cnpj:r[11], opp:r[12], imp:r[13], lin:r[14]||'Transacional', fonte:r[15]||'NF', cat:r[16]||'Equipamento', mod:r[17]||'', fase:r[18]||'' }));
+  S.vendas = b.vendas.map(r => ({ d:r[0], y:+r[0].slice(0,4), m:+r[0].slice(5,7), vend:r[1], ges:r[2]||'(sem gestor)', uni:r[3]||'(sem unidade)', uf:r[4]||'—', prod:r[5], cod:r[6], nf:r[7], q:+r[8]||0, v:+r[9]||0, cli:r[10], cnpj:r[11], opp:r[12], imp:r[13], lin:r[14]||'Transacional', fonte:r[15]||'NF', cat:r[16]||'Equipamento', mod:r[17]||'', fase:r[18]||'', mot:r[19]||'' }));
   S.corte = S.vendas.reduce((m,v)=>v.d>m?v.d:m,'');
   S.cad.ges = (b.gestores||[]).map(x=>({...x})); S.cad.ven = (b.vendedores||[]).map(x=>({...x}));
   S.cad.prod = (b.produtos||[]).map(x=>({...x})); S.cad.uni = (b.unidades||[]).map(x=>({...x}));
@@ -962,6 +963,42 @@ function renderProdutos(){
 }
 
 /* ---------- METAS */
+/** memória de cálculo do realizado de uma meta por filial (regional ou total da linha; trimestre ou ano) */
+const MOTIVO_LIN={M:'definida manualmente em Produtos',R:'relatório de representação (industrial no arquivo)',L:'modelo na lista de industriais (Configurações)',P:'modelo fora da lista de industriais → transacional'};
+function memoriaReal(l,i,q){
+  const ano=S.mfEdit.ano, regs=i>=0?[S.mfEdit.linhas[i]]:S.mfEdit.linhas.filter(r=>r.Linha===l);
+  const U=[...new Set(regs.flatMap(r=>unidadesDe(r.Unidades)))];
+  const noPer=v=>v.y===ano&&(!q||Math.ceil(v.m/3)===q);
+  const itens=S.vendas.filter(v=>noPer(v)&&v.cat==='Equipamento'&&v.lin===l&&U.includes(v.uni)).sort((a,b)=>a.d<b.d?-1:1);
+  const tot=soma(itens,v=>v.v), meta=soma(regs,r=>q?(+r['T'+q]||0):[1,2,3,4].reduce((s,k)=>s+(+r['T'+k]||0),0));
+  const fora=S.vendas.filter(v=>noPer(v)&&U.includes(v.uni)&&!(v.cat==='Equipamento'&&v.lin===l));
+  const outra=fora.filter(v=>v.cat==='Equipamento'), naoEq=fora.filter(v=>v.cat!=='Equipamento');
+  const fonteN=v=>v.fonte==='NF'?'CMP (NF faturada)':'Representação';
+  const por=(arr,fn)=>{ const m=new Map(); arr.forEach(v=>{ const k=fn(v); const x=m.get(k)||[k,0,0]; x[1]++; x[2]+=v.v; m.set(k,x); }); return [...m.values()].sort((a,b)=>b[2]-a[2]); };
+  const tab=(tit,rows)=>'<table class="t mt"><tr><th>'+tit+'</th><th class="n">Itens</th><th class="n">Valor</th><th class="n">%</th></tr>'+rows.map(([k,n,v])=>'<tr><td>'+esc(k)+'</td><td class="n">'+n+'</td><td class="n">'+brl(v)+'</td><td class="n">'+pct(tot?v/tot:0,0)+'</td></tr>').join('')+'<tr class="tot"><td><b>Total</b></td><td class="n"><b>'+itens.length+'</b></td><td class="n"><b>'+brl(tot)+'</b></td><td></td></tr></table>';
+  const per=q?q+'º trimestre de '+ano+' ('+MES[(q-1)*3]+'–'+MES[q*3-1]+')':'ano de '+ano;
+  const outraL=l==='Industrial'?'transacional':'industrial';
+  const passos=['<b>Período:</b> '+per+', pela data da venda.',
+    '<b>Unidades:</b> '+esc(U.join(', ')||'nenhuma')+(i>=0?' (coluna "Unidades de venda" da regional '+esc(regs[0].Regional)+').':' (todas as regionais da linha '+l.toLowerCase()+').'),
+    '<b>Só equipamentos:</b> suprimentos e peças não contam'+(naoEq.length?' (ficaram de fora '+naoEq.length+' item(ns), '+brl(soma(naoEq,v=>v.v))+').':'.'),
+    '<b>Só a linha '+l.toLowerCase()+':</b> a linha de cada máquina segue esta ordem: cadastro manual em Produtos › relatório de representação › lista de modelos industriais › senão transacional'+(outra.length?' (ficaram de fora '+outra.length+' máquina(s) da linha '+outraL+', '+brl(soma(outra,v=>v.v))+').':'.'),
+    '<b>Fontes:</b> notas do CMP (faturado) + relatório de representação. Valor = valor total do item na nota.',
+    '<b>Resultado:</b> '+brl(tot)+(meta?' ÷ meta '+brl(meta)+' = <b>'+pct(tot/meta,0)+'</b>':'')+'.'];
+  S._memReal=itens;
+  $('modalBody').innerHTML='<div class="row"><div><h3 style="margin:0">Memória de cálculo do realizado</h3><div class="muted small">'+esc(l)+' • '+(i>=0?'regional '+esc(regs[0].Regional):'total da linha')+' • '+per+'</div></div><span class="sp"></span><button class="btn ghost sm" onclick="csvMemReal()">⬇ CSV dos itens</button><button class="btn ghost sm" onclick="fecharModal()">✕</button></div>'+
+    '<ol class="small mt" style="line-height:1.6">'+passos.map(x=>'<li>'+x+'</li>').join('')+'</ol>'+
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">'+tab('Por fonte',por(itens,fonteN))+tab('Por unidade',por(itens,v=>v.uni))+'</div>'+
+    tab('Por que está na linha '+l.toLowerCase(),por(itens,v=>MOTIVO_LIN[v.mot]||'—'))+
+    '<h4 class="mt">Itens ('+itens.length+')</h4><div class="tbl-wrap" style="max-height:340px"><table class="t"><tr><th>Data</th><th>NF</th><th>Unidade</th><th>Vendedor</th><th>Cliente</th><th>Produto</th><th>Modelo</th><th>Fonte</th><th>Por que nesta linha</th><th class="n">Qtd</th><th class="n">Valor</th></tr>'+
+    itens.map(v=>'<tr><td>'+dtbr(v.d)+'</td><td>'+esc(v.nf||'—')+'</td><td>'+esc(v.uni)+'</td><td>'+esc(v.vend)+'</td><td>'+esc(v.cli)+'</td><td>'+esc(String(v.prod).slice(0,45))+'</td><td>'+esc(v.mod)+'</td><td>'+fonteN(v)+'</td><td class="small">'+esc(MOTIVO_LIN[v.mot]||'—')+'</td><td class="n">'+num(v.q)+'</td><td class="n">'+brl(v.v)+'</td></tr>').join('')+'</table></div>'+
+    '<div class="hint mt">Máquina na linha errada: ajuste a coluna Linha em Produtos ou a lista de modelos industriais em Configurações. Unidade na regional errada: ajuste "Unidades de venda".</div>';
+  $('modal').querySelector('.modal').style.maxWidth='1100px'; $('modal').classList.add('on');
+}
+function csvMemReal(){ const fonteN=v=>v.fonte==='NF'?'CMP':'Representacao';
+  const L=[['Data','NF','Unidade','Vendedor','Cliente','Produto','Modelo','Fonte','Linha','Motivo','Qtd','Valor']].concat((S._memReal||[]).map(v=>[v.d,v.nf,v.uni,v.vend,v.cli,v.prod,v.mod,fonteN(v),v.lin,MOTIVO_LIN[v.mot]||'',v.q,String(v.v).replace('.',',')]));
+  const csv='﻿'+L.map(r=>r.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(';')).join('\n');
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='memoria_realizado.csv'; a.click(); }
+
 function renderMetasFilial(){
   const c=infoCorte(), y0=c?c.y:new Date().getFullYear();
   const anos=[...new Set([y0,y0+1].concat((S.boot.metasFilial||[]).map(r=>+r.Ano)))].sort();
@@ -988,10 +1025,10 @@ function renderMetasFilial(){
       idx.map(([r,i])=>{ const U=unidadesDe(r.Unidades); const t=[1,2,3,4].reduce((s,q)=>s+(+r['T'+q]||0),0), rr=real(l,U);
         return '<tr><td class="edit"><input type="text" style="width:70px;font-weight:600" value="'+esc(r.Regional)+'" onchange="S.mfEdit.linhas['+i+'].Regional=this.value.toUpperCase();renderMetasFilial()"></td>'+
           '<td class="edit"><input type="text" style="width:190px" value="'+esc(r.Unidades)+'" title="Unidades de venda desta regional, separadas por ;" onchange="S.mfEdit.linhas['+i+'].Unidades=this.value;renderMetasFilial()"></td>'+
-          [1,2,3,4].map(q=>{ const mv=+r['T'+q]||0, rv=real(l,U,q); return '<td class="q edit"><input type="number" step="1000" min="0" value="'+mv+'" onchange="S.mfEdit.linhas['+i+'].T'+q+'=+this.value||0;renderMetasFilial()"><div class="real">real '+brlC(rv)+' '+pctTag(rv,mv)+'</div></td>'; }).join('')+
-          '<td class="n"><b>'+brl(t)+'</b><div class="real">real '+brlC(rr)+' '+pctTag(rr,t)+'</div></td><td><button class="btn ghost sm danger" onclick="S.mfEdit.linhas.splice('+i+',1);renderMetasFilial()">✕</button></td></tr>'; }).join('')+
+          [1,2,3,4].map(q=>{ const mv=+r['T'+q]||0, rv=real(l,U,q); return '<td class="q edit"><input type="number" step="1000" min="0" value="'+mv+'" onchange="S.mfEdit.linhas['+i+'].T'+q+'=+this.value||0;renderMetasFilial()"><div class="real lk" title="Ver memória de cálculo" onclick="memoriaReal(\''+l+'\','+i+','+q+')">real '+brlC(rv)+' '+pctTag(rv,mv)+'</div></td>'; }).join('')+
+          '<td class="n"><b>'+brl(t)+'</b><div class="real lk" title="Ver memória de cálculo" onclick="memoriaReal(\''+l+'\','+i+',0)">real '+brlC(rr)+' '+pctTag(rr,t)+'</div></td><td><button class="btn ghost sm danger" onclick="S.mfEdit.linhas.splice('+i+',1);renderMetasFilial()">✕</button></td></tr>'; }).join('')+
       '<tr class="tot"><td colspan="2"><b>Meta '+l.toLowerCase()+'</b> <button class="btn ghost sm" onclick="S.mfEdit.linhas.push({Linha:\''+l+'\',Regional:\'\',Unidades:\'\',T1:0,T2:0,T3:0,T4:0});renderMetasFilial()">＋ regional</button></td>'+
-        totQ.map((v,k)=>'<td class="n"><b>'+brl(v)+'</b><div class="real" style="color:#333">real '+brlC(totR[k])+' '+pctTag(totR[k],v)+'</div></td>').join('')+'<td class="n"><b>'+brl(T)+'</b><div class="real" style="color:#333">real '+brlC(R)+' '+pctTag(R,T)+'</div></td><td></td></tr></table></div>';
+        totQ.map((v,k)=>'<td class="n"><b>'+brl(v)+'</b><div class="real lk" style="color:#333" title="Ver memória de cálculo" onclick="memoriaReal(\''+l+'\',-1,'+(k+1)+')">real '+brlC(totR[k])+' '+pctTag(totR[k],v)+'</div></td>').join('')+'<td class="n"><b>'+brl(T)+'</b><div class="real lk" style="color:#333" title="Ver memória de cálculo" onclick="memoriaReal(\''+l+'\',-1,0)">real '+brlC(R)+' '+pctTag(R,T)+'</div></td><td></td></tr></table></div>';
   };
   const geral=soma(S.mfEdit.linhas,r=>[1,2,3,4].reduce((s,q)=>s+(+r['T'+q]||0),0));
   const semMeta=[...new Set(S.vendas.filter(v=>v.y===ano&&v.cat==='Equipamento'&&!regionalDe(v.lin,v.uni)).map(v=>v.lin+' / '+v.uni))];

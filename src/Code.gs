@@ -2,7 +2,7 @@
  * Painel de Gestão de Vendas — Epson | Vinisul
  * Núcleo: estrutura da planilha, menu, web app e API de dados para o painel.
  */
-const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.5.2' };
+const APP = { nome: 'Painel de Gestão de Vendas', versao: '2.5.3' };
 
 const SH = {
   BASE: 'Base_Vendas', IMP: 'Importacoes', GES: 'Gestores', VEN: 'Vendedores', MET: 'Metas',
@@ -320,12 +320,15 @@ function lerVendasPlanilha_() {
       let cat = String(r[21] || categoria_(r[8]));
       if (cat !== 'Equipamento' && ehModeloIndustrial_(regras, mod, r[8]) && !/\bpara\b/i.test(r[8])) cat = 'Equipamento';
       // a linha segue o modelo (lista de industriais / cadastro), para reclassificar sem reimportar
-      const lin = cat === 'Equipamento' ? linhaItem_(regras, mod, r[8], String(r[19] || 'Transacional')) : String(r[19] || 'Transacional');
+      const orig = String(r[19] || 'Transacional'), rep = String(r[20] || 'NF') !== 'NF' && orig === 'Industrial';
+      const lin = cat === 'Equipamento' ? linhaItem_(regras, mod, r[8], orig, rep) : orig;
+      // por que caiu nessa linha (memória de cálculo): M manual em Produtos, R representação, L lista de industriais, P padrão
+      const mot = cat !== 'Equipamento' ? '' : regras.manual[compacto_(mod)] ? 'M' : (rep ? 'R' : (lin === 'Industrial' ? 'L' : 'P'));
       return [
         r[1] instanceof Date ? fmtDate_(r[1]) : String(r[1]).slice(0, 10),
         String(r[4]), String(r[5]), String(r[6]), String(r[7]), String(r[8]), String(r[9]), String(r[10]),
         Number(r[11]) || 0, Number(r[13]) || 0, String(r[14]).trim(), String(r[15]), String(r[16]), String(r[17]),
-        lin, String(r[20] || 'NF'), cat, mod, String(r[23] || '')
+        lin, String(r[20] || 'NF'), cat, mod, String(r[23] || ''), mot
       ];
     });
 }
@@ -480,9 +483,11 @@ function ehModeloIndustrial_(regras, modelo, desc) {
 }
 
 /** Linha final de uma máquina: cadastro manual > lista de modelos industriais > transacional. */
-function linhaItem_(regras, modelo, desc, linhaOrig) {
+function linhaItem_(regras, modelo, desc, linhaOrig, respeitaOrig) {
   const man = regras.manual[compacto_(modelo)];
   if (man) return man;
+  // relatório de representação: as máquinas vêm marcadas como industriais no próprio arquivo
+  if (respeitaOrig && linhaOrig === 'Industrial') return 'Industrial';
   // a linha industrial é definida pela lista de modelos (Configurações) — o tipo de registro do Salesforce não decide mais
   return ehModeloIndustrial_(regras, modelo, desc) ? 'Industrial' : 'Transacional';
 }

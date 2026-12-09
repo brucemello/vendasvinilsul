@@ -200,7 +200,7 @@ function parseFunil_(values) {
     const qtd = parseNum_(get(row, 'qtd'));
     const st = statusFase_(fase);
     const modelo = modelo_(produto), cat = categoria_(produto);
-    const linha = cat === 'Equipamento' ? linhaItem_(regras, modelo, produto, /represent/i.test(tipo) ? 'Industrial' : 'Transacional') : (/represent/i.test(tipo) ? 'Industrial' : 'Transacional');
+    const linha = cat === 'Equipamento' ? linhaItem_(regras, modelo, produto, /represent/i.test(tipo) ? 'Industrial' : 'Transacional', /represent/i.test(tipo)) : (/represent/i.test(tipo) ? 'Industrial' : 'Transacional');
     const regiao = String(get(row, 'regiao') || '').trim();
     pipe.push([linha, tipo, fase, st, opp, String(get(row, 'unidade') || '').trim(), produto, modelo, String(get(row, 'marca') || '').trim().toUpperCase(),
       vend, c.Gestor || '', valor, isNaN(qtd) ? 1 : qtd, criado || '', fech || '', parseNum_(get(row, 'duracao')) || '', regiao,
