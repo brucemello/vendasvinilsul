@@ -645,7 +645,9 @@ async function recarregar(){
 function aplicarBoot(b){
   S.boot = b;
   S.vendas = b.vendas.map(r => ({ d:r[0], y:+r[0].slice(0,4), m:+r[0].slice(5,7), vend:r[1], ges:r[2]||'(sem gestor)', uni:r[3]||'(sem unidade)', uf:r[4]||'—', prod:r[5], cod:r[6], nf:r[7], q:+r[8]||0, v:+r[9]||0, cli:r[10], cnpj:r[11], opp:r[12], imp:r[13], lin:r[14]||'Transacional', fonte:r[15]||'NF', cat:r[16]||'Equipamento', mod:r[17]||'', fase:r[18]||'', mot:r[19]||'' }));
-  S.corte = S.vendas.reduce((m,v)=>v.d>m?v.d:m,'');
+  // data de corte = última venda até hoje (vendas com data futura, ex.: fechamento previsto na representação, não contam como corte)
+  const hj=String(S.boot.hoje||'').slice(0,10)||new Date().toISOString().slice(0,10);
+  S.corte = S.vendas.reduce((m,v)=>v.d>m&&v.d<=hj?v.d:m,'') || S.vendas.reduce((m,v)=>v.d>m?v.d:m,'');
   S.cad.ges = (b.gestores||[]).map(x=>({...x})); S.cad.ven = (b.vendedores||[]).map(x=>({...x}));
   S.cad.prod = (b.produtos||[]).map(x=>({...x})); S.cad.uni = (b.unidades||[]).map(x=>({...x}));
   b.estoque = b.estoque || {posicao:'',linhas:[],historico:[]};
@@ -1116,15 +1118,17 @@ function gerarProposta(){
   const ano=+$('mAno').value, anoBase=+$('mBase').value, cresc=(+$('mCresc').value||0)/100, nivel=$('mNivel').value, saz=$('mSaz').value, dist=$('mDist').value;
   if(!ano||!anoBase) return toast('Informe o ano da meta e o ano base',true);
   const b=baseAnual(anoBase); const alvo=b.total*(1+cresc);
-  const perfil = saz==='lin' ? Array(12).fill(1/12) : b.pm.map(x=>x/(b.total||1));
+  // sazonalidade: histórica = peso de cada mês no ano base; se algum mês ficou sem venda, suaviza (metade histórica, metade 1/12) para nenhum mês ficar com meta zero
+  const perfilDe=pm=>{ const t=soma(pm)||1; if(saz==='lin'||!soma(pm)) return {p:Array(12).fill(1/12),suav:false}; const h=pm.map(x=>x/t); const suav=h.some(x=>x===0); return {p:suav?h.map(x=>(x+1/12)/2):h,suav}; };
+  const pf0=perfilDe(b.pm), perfil=pf0.p;
   if(nivel==='Modelo') return gerarPropostaModelo(ano, anoBase, cresc, perfil, b);
   if(nivel==='Geral'){
     // geral = transacional + industrial, cada linha com a sua base, sazonalidade e crescimento
     const cr=id=>$(id).value===''?cresc:(+$(id).value||0)/100;
-    const L=[['Transacional',cr('mCrescT')],['Industrial',cr('mCrescI')]].map(([lin,c])=>{ const bl=baseAnual(anoBase,lin); const al=bl.total*(1+c); const pf=saz==='lin'?Array(12).fill(1/12):bl.pm.map(x=>x/(bl.total||1)); return {n:lin,c,base:bl.total,alvo:al,m:pf.map(p=>Math.round(al*p/100)*100)}; });
+    const L=[['Transacional',cr('mCrescT')],['Industrial',cr('mCrescI')]].map(([lin,c])=>{ const bl=baseAnual(anoBase,lin); const al=bl.total*(1+c); const pf=perfilDe(bl.pm); return {n:lin,c,base:bl.total,alvo:al,suav:pf.suav,m:pf.p.map(p=>Math.round(al*p/100)*100)}; });
     S.gridMetas={ano,nivel:'Geral',porLinha:true,linhas:L.map(x=>({n:x.n,m:x.m}))};
     $('mBaseInfo').style.display='block';
-    $('mBaseInfo').innerHTML=L.map(x=>'<b>'+x.n+'</b>: base '+anoBase+' '+brl(x.base)+' → meta '+ano+' com '+(x.c>=0?'+':'')+pct(x.c,1)+': <b>'+brl(x.alvo)+'</b>').join('<br>')+'<br><b>Total</b>: base '+brl(soma(L,x=>x.base))+' → <b>'+brl(soma(L,x=>x.alvo))+'</b> ('+(soma(L,x=>x.base)?((soma(L,x=>x.alvo)/soma(L,x=>x.base)-1)>=0?'+':'')+pct(soma(L,x=>x.alvo)/soma(L,x=>x.base)-1,1):'—')+'). Só equipamentos. Ao salvar, grava a meta por linha (transacional e industrial) e a geral (soma). '+(b.obs?esc(b.obs):'');
+    $('mBaseInfo').innerHTML=L.map(x=>'<b>'+x.n+'</b>: base '+anoBase+' '+brl(x.base)+' → meta '+ano+' com '+(x.c>=0?'+':'')+pct(x.c,1)+': <b>'+brl(x.alvo)+'</b>').join('<br>')+'<br><b>Total</b>: base '+brl(soma(L,x=>x.base))+' → <b>'+brl(soma(L,x=>x.alvo))+'</b> ('+(soma(L,x=>x.base)?((soma(L,x=>x.alvo)/soma(L,x=>x.base)-1)>=0?'+':'')+pct(soma(L,x=>x.alvo)/soma(L,x=>x.base)-1,1):'—')+'). Só equipamentos. Meses: '+(saz==='lin'?'1/12 da meta em cada mês':'proporcionais ao peso de cada mês no ano base')+'.'+(L.filter(x=>x.suav).map(x=>' '+x.n+' teve mês sem venda em '+anoBase+': sazonalidade suavizada (metade pelo histórico, metade 1/12) para nenhum mês ficar zerado.').join(''))+' Ao salvar, grava a meta por linha (transacional e industrial) e a geral (soma). '+(b.obs?esc(b.obs):'');
     return renderGridMetas();
   }
   let ents=[];
