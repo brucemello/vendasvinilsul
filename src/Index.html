@@ -102,6 +102,7 @@ table.t tr:hover td{background:#fafcff}
 table.t .n{text-align:right;font-variant-numeric:tabular-nums}
 table.t .c{text-align:center}
 table.t input,table.t select{width:100%;padding:5px 7px;border-radius:6px}
+#tblVen table.t tr>*:first-child,#tblGes table.t tr>*:first-child,#tblProd table.t tr>*:first-child{position:sticky;left:0;z-index:2;background:var(--surface,#fff)}
 table.t td.edit{padding:3px 4px}
 .mini-bar{display:inline-block;width:70px;height:6px;background:var(--line-2);border-radius:4px;vertical-align:middle;margin-left:6px;overflow:hidden}
 .mini-bar i{display:block;height:100%;background:var(--s1)}
@@ -1979,10 +1980,12 @@ function renderCadastros(){
   const unis=[...new Set(S.vendas.map(v=>v.uni).concat(S.cad.ges.map(g=>g.Unidade),S.cad.ven.map(v=>v.Unidade)).filter(Boolean))].sort();
   const gesN=S.cad.ges.map(g=>g.Nome).filter(Boolean).sort((a,b)=>a.localeCompare(b,'pt'));
   const ult={},fat={}; S.vendas.forEach(v=>{ if(!ult[v.vend]||v.d>ult[v.vend]) ult[v.vend]=v.d; fat[v.vend]=(fat[v.vend]||0)+v.v; });
-  const cell=(t,k,i,c,val)=>{ const on='S.cad.'+t+'['+i+'].'+c;
+  // largura mínima por campo para o texto não ficar cortado (a tabela rola na horizontal se precisar)
+  const LARG={Nome:220,Descricao:240,Modelo:130,Email:210,Observacao:190,Gestor:180,Unidade:130,Unidade_Venda:130,Cidade:150,Telefone:130,Familia:170,Linha:130,Categoria:150};
+  const cell=(t,k,i,c,val)=>{ const on='S.cad.'+t+'['+i+'].'+c; const mw=LARG[c]?'min-width:'+LARG[c]+'px;':'';
     if(k==='chk') return '<td class="c"><input type="checkbox" style="width:auto" '+(isTrue(val)||val===''&&t==='prod'?'checked':'')+' onchange="'+on+'=this.checked"></td>';
-    if(k==='ges'||k==='uni'||k.startsWith('sel:')){ const L=k==='ges'?gesN:k==='uni'?unis:k.slice(4).split('|'); return '<td class="edit"><select onchange="'+on+'=this.value"><option value=""></option>'+L.map(x=>'<option'+(x===val?' selected':'')+'>'+esc(x)+'</option>').join('')+(val&&!L.includes(val)?'<option selected>'+esc(val)+'</option>':'')+'</select></td>'; }
-    return '<td class="edit"><input type="'+k+'" value="'+esc(k==='date'?String(val||'').slice(0,10):val)+'" onchange="'+on+'=this.value"'+(k==='number'?' style="width:96px;text-align:right"':'')+'></td>'; };
+    if(k==='ges'||k==='uni'||k.startsWith('sel:')){ const L=k==='ges'?gesN:k==='uni'?unis:k.slice(4).split('|'); return '<td class="edit"><select style="'+mw+'" title="'+esc(val)+'" onchange="'+on+'=this.value"><option value=""></option>'+L.map(x=>'<option'+(x===val?' selected':'')+'>'+esc(x)+'</option>').join('')+(val&&!L.includes(val)?'<option selected>'+esc(val)+'</option>':'')+'</select></td>'; }
+    return '<td class="edit"><input type="'+k+'" value="'+esc(k==='date'?String(val||'').slice(0,10):val)+'" onchange="'+on+'=this.value;this.title=this.value" title="'+esc(val)+'"'+(k==='number'?' style="width:96px;text-align:right"':(mw?' style="'+mw+'"':''))+'></td>'; };
   const tbl=(t,extraCab,extraCel)=>{ const busca=t==='ven'?norm($('buscaVen').value):t==='prod'?norm($('buscaProd').value):'';
     return '<table class="t"><tr>'+CAMPOS[t].map(c=>'<th>'+(ROTULO[c[0]]||c[0])+'</th>').join('')+(extraCab||'')+'<th></th></tr>'+
     S.cad[t].map((r,i)=>busca&&!norm(Object.values(r).join(' ')).includes(busca)?'':'<tr>'+CAMPOS[t].map(([c,k])=>cell(t,k,i,c,r[c]??'')).join('')+(extraCel?extraCel(r):'')+'<td><button class="btn ghost sm danger" onclick="S.cad.'+t+'.splice('+i+',1);renderCadastros()">✕</button></td></tr>').join('')+'</table>'; };
