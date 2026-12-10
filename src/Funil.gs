@@ -5,7 +5,7 @@
 
 const COMPROMISSOS_ = ['Commit', 'Provável', 'Upside', 'Adiada', 'Perdida'];
 const FOTOS_PIPELINE_ = 6;   // fotos do funil mantidas (Desfazer volta para a anterior)
-const FOTOS_FECH_MES_ = 3;   // últimos relatórios de fechamento guardados (o painel usa o mais recente)
+const FOTOS_FECH_MES_ = 6;   // últimos relatórios de fechamento guardados (o painel usa o mais recente; os anteriores servem para comparar)
 
 const isoCel_ = v => v instanceof Date ? fmtDate_(v) : String(v === null || v === undefined ? '' : v).slice(0, 10);
 
@@ -154,8 +154,16 @@ function lerFechamentoPlanilha_() {
   const cad = {}; readTable_(SH.VEN).forEach(x => { cad[norm_(x.Nome)] = x; });
   const alin = readTable_(SH.ALIN).filter(a => meses.indexOf(String(a.Mes_Ref).slice(0, 7)) >= 0)
     .map(a => { a.Mes_Ref = String(a.Mes_Ref).slice(0, 7); a.Nova_Data = String(a.Nova_Data || '').slice(0, 10); return a; });
+  // histórico por oportunidade em todos os relatórios guardados: [opp, vendedor, criado, [[índice da foto, fechamento, fase, valor], …]]
+  const ids = Object.keys(fotos).sort(), ix = {}; ids.forEach((id, i) => { ix[id] = i; });
+  const hist = {};
+  v.forEach(r => {
+    const o = String(r[3]); const h = hist[o] = hist[o] || { vend: String(r[4]), criado: isoCel_(r[18]), f: {} };
+    const k = ix[r[0]]; const e = h.f[k] = h.f[k] || [k, isoCel_(r[7]), String(r[8]), 0]; e[3] += Number(r[14]) || 0;
+  });
   return {
-    fotos: Object.keys(fotos).sort().map(k => fotos[k]),
+    fotos: ids.map(k => fotos[k]),
+    historico: Object.keys(hist).map(o => [o, hist[o].vend, hist[o].criado, Object.keys(hist[o].f).map(k => { const e = hist[o].f[k]; e[3] = Math.round(e[3]); return e; })]),
     meses: meses.map(m => ({ mes: m, foto: fotos[ult].data, importacao: ult, n: Object.keys(cont[m]).length })),
     linhas: atuais.map(r => [mesDe(r), String(r[3]), String(r[4]), String(r[5] || (cad[norm_(r[4])] || {}).Gestor || ''),
       String(r[6] || (cad[norm_(r[4])] || {}).Unidade || ''), isoCel_(r[7]), String(r[8]), String(r[9]), String(r[10]), String(r[11]), String(r[12]),

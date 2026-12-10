@@ -539,6 +539,13 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
         <div class="card"><h3>Idade das oportunidades</h3><div class="hint">Dias desde a criação × estágio do funil. Oportunidade antiga em fase inicial raramente fecha na data prevista.</div><div class="tbl-wrap" id="fmIdadeTbl"></div></div>
         <div class="card"><h3>Qualidade das datas de fechamento</h3><div class="hint">Datas que concentram muitas oportunidades costumam ser data padrão do Salesforce, não previsão real do vendedor.</div><div class="tbl-wrap" id="fmDatasTbl"></div></div>
       </div>
+      <div class="card mt"><div class="card-h"><div><h3>O que mudou desde o relatório anterior</h3><div class="hint">Compara o último relatório importado com o anterior: oportunidades que entraram, saíram (e se viraram NF no CMP), mudaram de data, de fase ou de valor. Respeita os filtros de período, gestor, vendedor e equipamento.</div></div>
+        <div class="row"><select id="fmCmpTipo" onchange="renderFechamento()"><option value="">Todas as mudanças</option><option>Entrou</option><option>Saiu</option><option>Virou venda</option><option>Data empurrada</option><option>Data antecipada</option><option>Fase avançou</option><option>Fase recuou</option><option>Valor mudou</option></select><button class="btn sm" onclick="exportarCSV('fechcmp')">⬇ CSV</button></div></div>
+        <div id="fmCmp"></div></div>
+      <div class="card mt"><div class="card-h"><div><h3>Prazo real de fechamento</h3><div class="hint">Diferença entre a data de fechamento prevista e a data em que a NF saiu no CMP, para as vendas dos últimos 12 meses que casam com uma oportunidade (mesmo cliente). Mostra se o time costuma atrasar ou antecipar.</div></div><button class="btn sm" onclick="exportarCSV('fechprazo')">⬇ CSV</button></div>
+        <div id="fmPrazo"></div></div>
+      <div class="card mt"><div class="card-h"><div><h3>Conversão por vendedor e por equipamento</h3><div class="hint">Vendido (NF do CMP + representação industrial) ÷ oportunidades Epson de equipamento que entraram nos últimos 12 meses (funil completo). "Esperado" = funil do período na tela × taxa de conversão por valor.</div></div><button class="btn sm" onclick="exportarCSV('fechconv')">⬇ CSV</button></div>
+        <div class="grid g-2 mt"><div class="tbl-wrap" id="fmConvVend" style="max-height:460px"></div><div class="tbl-wrap" id="fmConvMod" style="max-height:460px"></div></div></div>
       <div class="card mt"><div class="card-h"><div><h3>Vendedores</h3><div class="hint">Resumo de cada carteira no mês • ✉ envia o acordado para o vendedor (gestor e gestora em cópia)</div></div>
         <div class="row"><button class="btn sm" onclick="enviarAcordadoUI(null,true)">🧪 Testar envio (para mim)</button><button class="btn pri sm" onclick="enviarAcordadoUI(null,false)">✉ Enviar acordado para todos</button></div></div>
         <div class="tbl-wrap" id="fmVendTbl"></div></div>
@@ -2132,6 +2139,9 @@ function exportarCSV(qual){
   else if(qual==='funilvend'){ cab=['Vendedor','Abertas','Aberto','Ponderado','Atrasadas','Ganhas','Valor ganhas','Perdidas','Valor perdidas','Conversao valor','Ticket','Ciclo dias']; linhas=(S.ultFunilVend||[]).map(([k,s])=>[k,s.ab.length,s.vAb.toFixed(2),s.pond.toFixed(2),s.atras.length,s.ga.length,s.vGa.toFixed(2),s.pe.length,s.vPe.toFixed(2),s.conv!=null?(s.conv*100).toFixed(1):'',s.tk?s.tk.toFixed(2):'',s.ciclo!=null?Math.round(s.ciclo):'']); }
   else if(qual==='funilopps'){ cab=['Oportunidade','Vendedor','Gestor','Unidade','Regional','Maquinas','Fase','Chance','Fechamento','Dias atraso','Valor','Ponderado','Origem','Criada em']; linhas=(S.ultOppsLista||[]).map(o=>[o.opp,o.vend,o.ges,o.uni,o.reg,o.itens.join(', '),o.fase,(o.p*100).toFixed(0),o.fech,o.diasAtras||'',o.v.toFixed(2),o.pond.toFixed(2),o.orig,o.criado]); }
   else if(qual==='fechamento'){ cab=['Mes','Vendedor','Gestor','Oportunidade','Unidade','Maquinas','Fase','Fechamento','Valor','Valor maquinas','Ultima atividade','Acordado','Nova data','Proximo passo','Observacao','Confirmado','Enviado em']; linhas=(S.ultFech||[]).map(o=>{ const a=S.alin[chaveAlin(o.mes,o.opp)]||{}; return [o.mes,o.vend,o.ges,o.opp,o.uni,o.itens.join(', '),o.fase,o.fech,o.v.toFixed(2),o.maq.toFixed(2),o.ativ,a.Compromisso||'',String(a.Nova_Data||'').slice(0,10),a.Proximo_Passo||'',a.Comentario||'',isTrue(a.Confirmado)?'sim':'',a.Enviado_Em||'']; }); }
+  else if(qual==='fechcmp'){ cab=['Mudanca','Oportunidade','Vendedor','Detalhe','Valor']; linhas=(S.fmCmp||[]).map(r=>[r.tipo,r.opp,r.vend,r.det,String(r.v)]); }
+  else if(qual==='fechprazo'){ cab=['Cliente','Vendedor','NF','Data NF','Oportunidade','Previsto','Dias','Valor','Fonte']; linhas=(S.fmPrazo||[]).map(m=>[m.cli,m.vend,m.nf,m.d,m.opp,m.prev,m.dias,m.v.toFixed(2),m.fonte]); }
+  else if(qual==='fechconv'){ cab=['Tipo','Nome','Entraram','Vendidas','Taxa_qtd','Valor_entrou','Valor_vendido','Taxa_valor','Funil_periodo','Esperado']; linhas=(S.fmConv||[]).map(r=>[r.tipo,r.k,r.n,r.g,r.tq.toFixed(4),r.vE.toFixed(2),r.vG.toFixed(2),r.tx.toFixed(4),r.fu.toFixed(2),r.esp.toFixed(2)]); }
   else if(qual==='fechmes'){ cab=['Mes','Meta','Faturado','Falta','Oportunidades','Funil do mes','Fases avancadas','Ponderado','Conversao necessaria','Situacao']; linhas=(S.fmMeses||[]).map(r=>[r.ym,r.mt==null?'':r.mt.toFixed(2),r.rl.toFixed(2),r.gp==null?'':r.gp.toFixed(2),r.n,r.fu.toFixed(2),r.av.toFixed(2),r.pd.toFixed(2),r.tx==null?'':r.tx.toFixed(4),r.st]); }
   else { cab=['Cliente','UF','Faturamento','NFs','Equipamentos','Ultima compra','Vendedores','Tipo']; linhas=(S.ultClientes||[]).map(c=>[c.n,c.uf,c.v.toFixed(2),c.nf,c.q,c.ult,c.vend,c.novo?'novo':'recorrente']); }
   const fmt=x=>{ const t=String(x??''); return '"'+(/^-?\d+\.\d+$/.test(t)?t.replace('.',','):t).replace(/"/g,'""')+'"'; };
@@ -2481,6 +2491,9 @@ function renderFechamento(){
     vends.map(([k,a])=>{ const env=a.map(o=>o.a.Enviado_Em||'').sort().pop(); const sem=!(vCad[norm(k)]||{}).Email; const kk=esc(k).replace(/'/g,"\\'");
       return '<tr><td><a href="#" onclick="$(\'fmVend\').value=\''+kk+'\';renderFechamento();return false"><b>'+esc(k)+'</b></a>'+(sem?' <span class="tag warn" title="Cadastre o e-mail em Cadastros › Vendedores">sem e-mail</span>':'')+'</td><td>'+esc(a[0].ges)+'</td><td class="n">'+a.length+'</td><td class="n">'+brl(sv(a))+'</td><td class="n">'+soma(a,o=>o.q)+'</td><td class="n">'+brl(sv(a.filter(o=>o.comp==='Commit')))+'</td><td class="n">'+brl(sv(a.filter(o=>o.comp==='Provável'||o.comp==='Upside')))+'</td><td class="n">'+(a.filter(o=>o.comp==='A alinhar').length?'<span class="tag warn">'+a.filter(o=>o.comp==='A alinhar').length+'</span>':'0')+'</td><td class="n">'+(a.filter(o=>o.atras).length||0)+'</td><td class="n">'+(a.filter(o=>o.semAtiv).length||0)+'</td><td class="small">'+(env?esc(env):'<span class="muted">não enviado</span>')+'</td><td><button class="btn sm" onclick="enviarAcordadoUI(\''+kk+'\',false)" title="Enviar o acordado para '+esc(k)+'">✉ Enviar</button></td></tr>'; }).join('')+'</table>';
   renderAlinhamento();
+  try{ renderCmpFech(f,periodo); }catch(e){ console.error(e); $('fmCmp').innerHTML='<div class="empty">'+esc(e.message)+'</div>'; }
+  try{ renderPrazoFech(f); }catch(e){ console.error(e); }
+  try{ renderConvFech(f,L,val); }catch(e){ console.error(e); }
   renderMetaFech(L, meta!=null?meta:calcMetaFunil('mes',{ges:f.ges,vend:f.vend}).meta, real, commit, mes, rotP);
   insightsFech(L,sv,meta,real,commit,gap,{ch,txNec,pond,porData,lim,avanc,linhasM,rotP});
 }
@@ -2806,6 +2819,71 @@ function renderMetaFunil(){
   $('mfuTbl').innerHTML='<table class="t"><tr><th>Vendedor</th><th class="n">Meta</th><th class="n">Realizado</th><th class="n">Falta</th><th class="n">Conversão</th><th class="n">Ticket</th><th class="n">Precisa (oport.)</th><th class="n">Tem</th><th class="n">Faltam gerar</th><th class="n">Ponderado ÷ falta</th></tr>'+
     L.map(([v,x])=>'<tr><td><a href="#" onclick="$(\'fpVend\').value=\''+esc(v).replace(/'/g,"\\'")+'\';renderFunil();return false">'+esc(v)+'</a></td><td class="n">'+(x.meta!=null?brlC(x.meta)+(x.rateio?' <span class="muted small" title="sem meta do vendedor: meta do time rateada pela participação nas vendas dos últimos 12 meses">rateio</span>':''):'—')+'</td><td class="n">'+brlC(x.real)+'</td><td class="n">'+(x.gap!=null?brlC(x.gap):'—')+'</td><td class="n">'+(x.conv!=null?pct(x.conv,0)+(x.proprio?'':' <span class="muted small">time</span>'):'—')+'</td><td class="n">'+(x.ticket?brlC(x.ticket):'—')+'</td><td class="n"><b>'+(x.oppsNec??'—')+'</b></td><td class="n">'+x.tem+'</td><td class="n">'+(x.faltam==null?'—':x.faltam?'<span class="tag bad">'+x.faltam+'</span>':'<span class="tag good">ok</span>')+'</td><td class="n">'+(x.cob!=null?x.cob.toFixed(1).replace('.',',')+'×':'—')+'</td></tr>').join('')+'</table>';
 }
+/* ---------- análises extras do fechamento: comparação entre relatórios, prazo real e conversão */
+function chaveCli(n){ const STOP=new Set(['LTDA','ME','EPP','EIRELI','SA','S','A','DE','DA','DO','DOS','DAS','E','EM','COMERCIO','INDUSTRIA','CIA','MEI','LT','LTD']);
+  return norm(String(n||'').split(' : ')[0]).toUpperCase().replace(/[^A-Z0-9 ]/g,' ').split(/\s+/).filter(w=>w&&!STOP.has(w)).slice(0,2).join(' '); }
+function gesDeVend(n){ const c=vendCad().find(x=>norm(x.Nome)===norm(n)); return c?c.Gestor||'':''; }
+function renderCmpFech(f,periodo){
+  const F=S.boot.fechamento||{}, fotos=F.fotos||[], H=F.historico||[];
+  if(fotos.length<2){ S.fmCmp=[]; $('fmCmp').innerHTML='<div class="empty">Só há um relatório importado. Importe o relatório "Máquinas com fechamento" de novo em outro dia (ex.: toda segunda) para ver o que entrou, saiu e mudou de data.</div>'; return; }
+  const iU=fotos.length-1, iA=iU-1, dA=fotos[iA].data, dU=fotos[iU].data, noP=d=>!d||periodo.includes(String(d).slice(0,7));
+  const vendasDepois=new Map(); S.vendas.filter(v=>v.cat==='Equipamento'&&v.d>=dA).forEach(v=>{ const k=chaveCli(v.cli); if(!vendasDepois.has(k)) vendasDepois.set(k,[]); vendasDepois.get(k).push(v); });
+  const R=[];
+  H.forEach(([opp,vend,criado,ents])=>{
+    if(f.vend&&vend!==f.vend) return; if(f.ges&&gesDeVend(vend)!==f.ges) return;
+    const a=ents.find(e=>e[0]===iA), b=ents.find(e=>e[0]===iU); if(!a&&!b) return;
+    if(!noP(a&&a[1])&&!noP(b&&b[1])) return;
+    if(f.mod){ const tem=(S.ultFech||[]).some(o=>o.opp===opp)||!b; if(!tem) return; }
+    const base={opp,cli:String(opp).split(' : ')[0],vend,a,b};
+    if(b&&!a) R.push({...base,tipo:'Entrou',det:'nova no relatório • fecha '+dtbr(b[1])+' • '+b[2],v:b[3]});
+    else if(a&&!b){ const vs=(vendasDepois.get(chaveCli(opp))||[]); if(vs.length) R.push({...base,tipo:'Virou venda',det:'NF '+(vs[0].nf||'—')+' em '+dtbr(vs[0].d)+' ('+brlC(soma(vs,v=>v.v))+') • previsto '+dtbr(a[1]),v:a[3]}); else R.push({...base,tipo:'Saiu',det:'saiu do relatório (perdida, adiada ou data fora do filtro do relatório) • estava para '+dtbr(a[1])+' • '+a[2],v:a[3]}); }
+    else {
+      if(a[1]!==b[1]) R.push({...base,tipo:b[1]>a[1]?'Data empurrada':'Data antecipada',det:dtbr(a[1])+' → '+dtbr(b[1])+' ('+(diasEntre(a[1],b[1])>0?'+':'')+diasEntre(a[1],b[1])+' dias)',v:b[3]});
+      if(etapaIdx(a[2])!==etapaIdx(b[2])) R.push({...base,tipo:etapaIdx(b[2])>etapaIdx(a[2])?'Fase avançou':'Fase recuou',det:a[2]+' → '+b[2],v:b[3]});
+      if(Math.abs(b[3]-a[3])>Math.max(1000,a[3]*0.01)) R.push({...base,tipo:'Valor mudou',det:brl(a[3])+' → '+brl(b[3])+' ('+(b[3]>a[3]?'+':'')+brlC(b[3]-a[3])+')',v:b[3]});
+    }
+  });
+  S.fmCmp=R;
+  const tipos=['Entrou','Saiu','Virou venda','Data empurrada','Data antecipada','Fase avançou','Fase recuou','Valor mudou'], cor={'Entrou':'good','Virou venda':'good','Fase avançou':'good','Data antecipada':'good','Saiu':'bad','Fase recuou':'bad','Data empurrada':'warn','Valor mudou':'neu'};
+  const sel=$('fmCmpTipo').value, V=R.filter(r=>!sel||r.tipo===sel).sort((x,y)=>y.v-x.v);
+  $('fmCmp').innerHTML='<div class="small muted">Relatório de '+dtbr(dA)+' → relatório de '+dtbr(dU)+'</div><div class="row mt" style="gap:8px;flex-wrap:wrap">'+tipos.map(t=>{ const A=R.filter(r=>r.tipo===t); return '<a href="#" onclick="$(\'fmCmpTipo\').value=\''+t+'\';renderFechamento();return false" class="tag '+cor[t]+'" style="padding:6px 10px;text-decoration:none">'+t+': <b>'+A.length+'</b> • '+brlC(soma(A,r=>r.v))+'</a>'; }).join('')+'</div>'+
+    (V.length?'<div class="tbl-wrap mt" style="max-height:380px"><table class="t"><tr><th>Mudança</th><th>Cliente</th><th>Vendedor</th><th>Detalhe</th><th class="n">Valor</th></tr>'+V.slice(0,300).map(r=>'<tr><td><span class="tag '+cor[r.tipo]+'">'+r.tipo+'</span></td><td>'+esc(r.cli)+'</td><td>'+esc(r.vend)+'</td><td class="small">'+esc(r.det)+'</td><td class="n">'+brl(r.v)+'</td></tr>').join('')+'</table></div>'+(V.length>300?'<div class="small muted">Mostrando 300 de '+V.length+'; o CSV traz todas.</div>':''):'<div class="empty mt">Nenhuma mudança com esses filtros.</div>');
+}
+function renderPrazoFech(f){
+  const F=S.boot.fechamento||{}, fotos=F.fotos||[], H=F.historico||[], ini=addDias(hojeISO(),-365);
+  // candidatas: oportunidades dos relatórios de fechamento (previsão original = 1º relatório em que apareceu) e do funil completo (data prevista)
+  const cand=new Map(); const add=(k,o)=>{ if(!k) return; if(!cand.has(k)) cand.set(k,[]); cand.get(k).push(o); };
+  H.forEach(([opp,vend,criado,ents])=>{ const e=[...ents].sort((a,b)=>a[0]-b[0]); add(chaveCli(opp),{opp,vend,criado,prev:e[0][1],ult:e[e.length-1][1],fotoD:(fotos[e[0][0]]||{}).data||'',fonte:'relatório de fechamento ('+dtbr((fotos[e[0][0]]||{}).data)+')'}); });
+  agruparOpps((S.pipe||[]).filter(r=>!r.deVendas)).forEach(o=>{ if(o.fech&&o.st==='Aberta') add(chaveCli(o.opp),{opp:o.opp,vend:o.vend,criado:o.criado,prev:o.fech,ult:o.fech,fotoD:String((S.boot.pipeline||{}).foto||'').slice(0,10),fonte:'funil completo ('+dtbr(String((S.boot.pipeline||{}).foto||'').slice(0,10))+')'}); });
+  const nfs=[...grupo(S.vendas.filter(v=>v.cat==='Equipamento'&&v.fonte==='NF'&&v.d>=ini&&(!f.vend||v.vend===f.vend)&&(!f.ges||v.ges===f.ges)&&(!f.mod||String(v.mod).toUpperCase()===String(f.mod).toUpperCase())),v=>(v.nf||v.cli+v.d))].map(([k,a])=>({nf:a[0].nf,cli:a[0].cli,vend:a[0].vend,d:a[0].d,v:soma(a,x=>x.v),mod:a.map(x=>x.mod).join(', ')}));
+  const M=[]; nfs.forEach(n=>{ const cs=(cand.get(chaveCli(n.cli))||[]).filter(c=>c.prev&&c.fotoD&&n.d>=c.fotoD&&(!c.criado||c.criado<=n.d)&&Math.abs(diasEntre(c.prev,n.d))<=240); if(!cs.length) return;
+    const c=cs.sort((a,b)=>Math.abs(diasEntre(a.prev,n.d))-Math.abs(diasEntre(b.prev,n.d)))[0]; M.push({...n,opp:c.opp,prev:c.prev,ult:c.ult,fonte:c.fonte,dias:diasEntre(c.prev,n.d)}); });
+  S.fmPrazo=M;
+  if(!M.length){ $('fmPrazo').innerHTML='<div class="empty">Ainda não há NF do CMP emitida depois de uma previsão registrada (relatório de fechamento ou foto do funil) para o mesmo cliente. A partir de agora, cada importação guarda a previsão, e quando a NF sair no CMP o atraso ou a antecipação aparece aqui.</div>'; return; }
+  const ds=M.map(m=>m.dias).sort((a,b)=>a-b), med=ds[Math.floor(ds.length/2)], noMes=M.filter(m=>m.prev.slice(0,7)===m.d.slice(0,7)).length, atr=M.filter(m=>m.dias>7).length, ant=M.filter(m=>m.dias<-7).length;
+  const pv=[...grupo(M,'vend')].map(([k,a])=>{ const d=a.map(x=>x.dias).sort((x,y)=>x-y); return [k,a.length,d[Math.floor(d.length/2)],a.filter(x=>x.prev.slice(0,7)===x.d.slice(0,7)).length/a.length]; }).sort((a,b)=>b[1]-a[1]);
+  const kp=(t,v,d)=>'<div class="card kpi" style="box-shadow:none;border:1px solid var(--line)"><div class="l">'+t+'</div><div class="v">'+v+'</div><div class="d">'+d+'</div></div>';
+  $('fmPrazo').innerHTML='<div style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">'+kp('Vendas casadas',M.length,'de '+nfs.length+' NFs de equipamento em 12 meses')+kp('Atraso típico (mediana)',(med>0?'+':'')+med+' dias',med>7?'a NF sai depois do previsto':med<-7?'a NF sai antes do previsto':'perto do previsto')+kp('Fechou no mês previsto',pct(noMes/M.length,0),noMes+' de '+M.length)+kp('Atrasou / antecipou',atr+' / '+ant,'mais de 7 dias depois / antes')+'</div>'+
+    '<div class="grid g-2 mt"><div class="tbl-wrap" style="max-height:340px"><table class="t"><tr><th>Vendedor</th><th class="n">Vendas</th><th class="n">Mediana</th><th class="n">No mês previsto</th></tr>'+pv.map(([k,n,m,p])=>'<tr><td>'+esc(k)+'</td><td class="n">'+n+'</td><td class="n" style="color:'+(m>30?'var(--bad)':m>7?'var(--warn)':'inherit')+'">'+(m>0?'+':'')+m+' d</td><td class="n">'+pct(p,0)+'</td></tr>').join('')+'</table></div>'+
+    '<div class="tbl-wrap" style="max-height:340px"><table class="t"><tr><th>Cliente</th><th>NF</th><th>Previsto</th><th>NF em</th><th class="n">Dias</th><th class="n">Valor</th></tr>'+[...M].sort((a,b)=>b.d.localeCompare(a.d)).map(m=>'<tr><td>'+esc(m.cli)+'<div class="small muted">'+esc(m.vend)+' • '+esc(m.fonte)+'</div></td><td>'+esc(m.nf||'—')+'</td><td>'+dtbr(m.prev)+'</td><td>'+dtbr(m.d)+'</td><td class="n" style="color:'+(m.dias>30?'var(--bad)':m.dias>7?'var(--warn)':m.dias<-7?'var(--good)':'inherit')+'">'+(m.dias>0?'+':'')+m.dias+'</td><td class="n">'+brlC(m.v)+'</td></tr>').join('')+'</table></div></div>'+
+    '<div class="hint mt">Casamento pelo nome do cliente (as 2 primeiras palavras, sem LTDA/ME etc.): só conta a previsão registrada <b>antes</b> da NF (no relatório de fechamento ou na foto do funil), com até 240 dias de distância. Por isso o quadro se completa a cada nova importação. Dias positivos = a NF saiu depois do previsto.</div>';
+}
+function renderConvFech(f,L,val){
+  const rowsE=(S.pipe||[]); if(!rowsE.length){ $('fmConvVend').innerHTML='<div class="empty">Importe o funil completo (Funil de Vendas de Máquinas) para calcular a conversão.</div>'; $('fmConvMod').innerHTML=''; S.fmConv=[]; return; }
+  const E=entradasEpson(agruparOpps(rowsE.filter(r=>(!f.ges||r.ges===f.ges)))), setE=new Set(E.map(o=>o.opp));
+  const vendL=[...grupo(E,'vend')].map(([k,a])=>{ const g=a.filter(o=>o.st==='Ganha'); const vE=soma(a,o=>o.v), vG=soma(g,o=>o.v); const fu=soma(L.filter(o=>o.vend===k),val); const tx=vE?vG/vE:0;
+    return {tipo:'Vendedor',k,n:a.length,g:g.length,tq:a.length?g.length/a.length:0,vE,vG,tx,fu,esp:fu*tx}; }).filter(r=>!f.vend||r.k===f.vend).sort((a,b)=>b.vG-a.vG||b.n-a.n);
+  const porMod=new Map(); rowsE.filter(r=>setE.has(r.opp)&&r.cat==='Equipamento'&&r.mod).forEach(r=>{ if(f.vend&&r.vend!==f.vend) return; const k=String(r.mod).toUpperCase(); const x=porMod.get(k)||{k,n:0,g:0,vE:0,vG:0}; x.n+=r.q||1; x.vE+=r.v; if(r.st==='Ganha'){ x.g+=r.q||1; x.vG+=r.v; } porMod.set(k,x); });
+  const fuMod={}; L.forEach(o=>o.det.filter(d=>d.eq).forEach(d=>{ const k=String(d.mod).toUpperCase(); fuMod[k]=(fuMod[k]||0)+d.v; }));
+  const modL=[...porMod.values()].map(x=>({tipo:'Equipamento',...x,tq:x.n?x.g/x.n:0,tx:x.vE?x.vG/x.vE:0,fu:fuMod[x.k]||0})).map(x=>({...x,esp:x.fu*x.tx})).filter(x=>!f.mod||x.k===String(f.mod).toUpperCase()).sort((a,b)=>b.vG-a.vG||b.n-a.n);
+  S.fmConv=vendL.concat(modL);
+  const totE=soma(E,o=>o.v), totG=soma(E.filter(o=>o.st==='Ganha'),o=>o.v), txT=totE?totG/totE:0;
+  const cTx=t=>'<span style="color:'+(t>=txT*1.2?'var(--good)':t<txT*0.6?'var(--bad)':'inherit')+';font-weight:600">'+pct(t,0)+'</span>';
+  const tab=(tit,R,un)=>'<table class="t"><tr><th>'+tit+'</th><th class="n">Entraram</th><th class="n">Vendidas</th><th class="n">Taxa ('+un+')</th><th class="n">Taxa (valor)</th><th class="n">Funil do período</th><th class="n">Esperado</th></tr>'+R.map(r=>'<tr><td>'+esc(r.k)+'</td><td class="n">'+num(r.n)+'</td><td class="n">'+num(r.g)+'</td><td class="n">'+pct(r.tq,0)+'</td><td class="n">'+cTx(r.tx)+'</td><td class="n">'+(r.fu?brlC(r.fu):'—')+'</td><td class="n">'+(r.esp?'<b>'+brlC(r.esp)+'</b>':'—')+'</td></tr>').join('')+'<tr class="tot"><td><b>Total</b></td><td class="n">'+num(soma(R,r=>r.n))+'</td><td class="n">'+num(soma(R,r=>r.g))+'</td><td></td><td class="n">'+pct(txT,0)+'</td><td class="n">'+brlC(soma(R,r=>r.fu))+'</td><td class="n"><b>'+brlC(soma(R,r=>r.esp))+'</b></td></tr></table>';
+  $('fmConvVend').innerHTML=tab('Vendedor',vendL,'oport.');
+  $('fmConvMod').innerHTML=tab('Equipamento',modL,'máquinas');
+}
+
 function renderMetaFech(L, meta, real, commit, mes, rotP){
   // fechamento do mês: quantas das oportunidades do mês precisam virar para bater a meta
   const c=calcMetaFunil('mes',{ges:S.fm.ges,vend:S.fm.vend});
