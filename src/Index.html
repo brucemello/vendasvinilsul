@@ -1145,7 +1145,9 @@ function renderEquipePlano(){
   const ano=+sel.value, prox=ano+1;
   const vs=S.vendas.filter(v=>v.y===ano&&v.cat==='Equipamento');
   const cad=vendCad(), cadM=new Map(cad.map(c=>[norm(c.Nome),c]));
-  const ativo=n=>{ const c=cadM.get(norm(n)); return c?(isTrue(c.Ativo)?'Ativo':'Desligado'):'Fora do cadastro'; };
+  // time do ano seguinte: se definido (Config TIME_<ano>), manda; senão vale o Ativo do cadastro
+  const T=timePlano(prox), selT=T?new Set(T.sel.map(norm)):null;
+  const ativo=n=>{ const c=cadM.get(norm(n)); if(selT) return selT.has(norm(n))?'Ativo':(c&&!isTrue(c.Ativo)?'Desligado':'Fora do time'); return c?(isTrue(c.Ativo)?'Ativo':'Desligado'):'Fora do cadastro'; };
   // clientes de cada vendedor (para achar carteira exclusiva)
   const cliK=v=>v.cnpj||norm(v.cli);
   const donos=new Map(); vs.forEach(v=>{ const k=cliK(v); if(!donos.has(k)) donos.set(k,new Set()); donos.get(k).add(norm(v.vend)); });
@@ -1154,7 +1156,7 @@ function renderEquipePlano(){
     return {nome, st:ativo(nome), uni:(c&&c.Unidade)||a[0].uni, ges:(c&&c.Gestor)||a[0].ges, fat:soma(a,v=>v.v), tr:soma(a.filter(v=>v.lin==='Transacional'),v=>v.v), ind:soma(a.filter(v=>v.lin==='Industrial'),v=>v.v), q:soma(a,v=>v.q), cli:cl.size, exc:exc.length, excV:soma(a.filter(v=>exc.includes(cliK(v))),v=>v.v), meses:new Set(a.map(v=>v.m)).size, ult:a.reduce((m,v)=>v.d>m?v.d:m,'')}; }).sort((a,b)=>b.fat-a.fat);
   const atv=V.filter(x=>x.st==='Ativo'), sai=V.filter(x=>x.st!=='Ativo');
   const comVenda=new Set(V.map(x=>norm(x.nome)));
-  const novos=cad.filter(c=>isTrue(c.Ativo)&&!comVenda.has(norm(c.Nome)));
+  const novos=selT?T.sel.filter(n=>!comVenda.has(norm(n))).map(n=>cadM.get(norm(n))||{Nome:n,Unidade:'',Gestor:''}):cad.filter(c=>isTrue(c.Ativo)&&!comVenda.has(norm(c.Nome)));
   const fA=soma(atv,x=>x.fat), fS=soma(sai,x=>x.fat), prodA=atv.length?fA/atv.length:0, prodT=V.length?tot/V.length:0;
   // meta do ano seguinte: digitada › metas por filial › metas salvas (geral/linha) › proposta na tela
   let meta=+$('eqMeta').value||0, fonteMeta='digitada';
@@ -1174,8 +1176,8 @@ function renderEquipePlano(){
   $('eqPlano').innerHTML=
     '<div class="grid mt" style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">'+
       kpi('Vendedores que faturaram em '+ano, V.length, brl(tot)+' em equipamentos • média '+brlC(prodT)+' por vendedor')+
-      kpi('Seguem ativos', atv.length+(novos.length?' + '+novos.length:''), brlC(fA)+' ('+pct(fA/tot,0)+' do faturamento)'+(novos.length?' • + '+novos.length+' ativo(s) sem venda em '+ano:''))+
-      kpi('Saíram (desligados / fora do cadastro)', sai.length, brlC(fS)+' ('+pct(fS/tot,0)+' do faturamento) • '+num(soma(sai,x=>x.exc))+' clientes só deles', fS/tot>0.3?'bad':'')+
+      kpi(selT?'No time de '+prox:'Seguem ativos', atv.length+(novos.length?' + '+novos.length:''), brlC(fA)+' ('+pct(fA/tot,0)+' do faturamento)'+(novos.length?' • + '+novos.length+' ativo(s) sem venda em '+ano:''))+
+      kpi(selT?'Fora do time de '+prox:'Saíram (desligados / fora do cadastro)', sai.length, brlC(fS)+' ('+pct(fS/tot,0)+' do faturamento) • '+num(soma(sai,x=>x.exc))+' clientes só deles', fS/tot>0.3?'bad':'')+
       kpi('Meta '+prox, brlC(meta), 'fonte: '+esc(fonteMeta))+
     '</div>'+
     '<div class="banner '+(gap>0?'warn':'info')+' mt small" style="line-height:1.7">'+
@@ -1184,6 +1186,7 @@ function renderEquipePlano(){
       (atv.length?'Cada ativo precisaria vender em média <b>'+brlC(precisaPorAtivo)+'</b> no ano, contra '+brlC(prodA)+' em '+ano+' (<b>'+(prodA?(precisaPorAtivo>=prodA?'+':'')+pct(precisaPorAtivo/prodA-1,0):'—')+'</b> por vendedor). ':'')+
       (prodA?'Na produtividade média dos ativos ('+brlC(prodA)+'/ano), a meta pede cerca de <b>'+nec+' vendedores</b> já produzindo; o time de '+prox+' tem '+cabecas+' contando as contratações.':'')+
     '</div>'+
+    blocoTime(prox,ano,V,cad,meta,prodA,ramp,T)+
     '<h4 class="mt">Por unidade</h4><div class="tbl-wrap"><table class="t"><tr><th>Unidade</th><th class="n">Faturaram em '+ano+'</th><th class="n">Seguem ativos</th><th class="n">Ativos sem venda</th><th class="n">Faturamento '+ano+'</th><th class="n">Dos que saíram</th><th class="n">Meta '+prox+' (proporcional)</th><th class="n">Meta por ativo</th><th class="n">Média por ativo em '+ano+'</th></tr>'+
       porUni.map(r=>'<tr><td>'+esc(r.u)+'</td><td class="n">'+r.n+'</td><td class="n">'+r.at+'</td><td class="n">'+(r.nv||'')+'</td><td class="n">'+brl(r.fu)+'</td><td class="n" style="color:'+(r.fs/r.fu>0.4?'var(--bad)':'inherit')+'">'+brl(r.fs)+' ('+pct(r.fs/(r.fu||1),0)+')</td><td class="n">'+brl(r.mu)+'</td><td class="n">'+(r.porAt==null?'<span style="color:var(--bad)">sem ativos</span>':brl(r.porAt))+'</td><td class="n">'+(r.histAt?brl(r.histAt):'—')+'</td></tr>').join('')+
     '</table></div>'+
@@ -1193,6 +1196,55 @@ function renderEquipePlano(){
     '</table></div>'+
     '<div class="hint mt">Situação vem do cadastro: <b>Ativo</b> = marcado como ativo em Cadastros › Vendedores; <b>Desligado</b> = desmarcado; <b>Fora do cadastro</b> = vendeu mas não está cadastrado. "Clientes só dele" = clientes que só esse vendedor atendeu no ano, ou seja, a carteira que precisa de um novo responsável. No planejamento de metas por vendedor, só os ativos recebem meta, e a fatia de quem saiu é redistribuída entre eles.</div>';
 }
+/* ---------- TIME DO ANO SEGUINTE E META POR VENDEDOR */
+function timePlano(ano){ try{ const t=JSON.parse((S.boot.config||{})['TIME_'+ano]||'null'); return t&&Array.isArray(t.sel)?t:null; }catch(e){ return null; } }
+function blocoTime(prox,ano,V,cad,meta,prodA,ramp,T){
+  const ed=S.timeEd&&S.timeEd.ano===prox?S.timeEd:(S.timeEd={ano:prox,sel:new Set((T?T.sel:V.filter(x=>{ const c=cad.find(c=>norm(c.Nome)===norm(x.nome)); return c&&isTrue(c.Ativo); }).map(x=>x.nome)).map(norm)),manual:Object.assign({},T&&T.manual||{}),dist:(T&&T.dist)||'prop',sujo:false});
+  const vM=new Map(V.map(x=>[norm(x.nome),x]));
+  // candidatos: quem vendeu no ano base + ativos do cadastro + quem já está no time
+  const nomes=new Map(); V.forEach(x=>nomes.set(norm(x.nome),x.nome)); cad.filter(c=>isTrue(c.Ativo)).forEach(c=>{ if(!nomes.has(norm(c.Nome))) nomes.set(norm(c.Nome),c.Nome); }); (T?T.sel:[]).forEach(n=>{ if(!nomes.has(norm(n))) nomes.set(norm(n),n); });
+  const qT=soma(V,x=>x.q), fT=soma(V,x=>x.fat), tkTime=qT?fT/qT:0;
+  const R=[...nomes.entries()].map(([k,nome])=>{ const x=vM.get(k), c=cad.find(c=>norm(c.Nome)===k)||{};
+    return {k,nome,uni:(x&&x.uni)||c.Unidade||'',fat:x?x.fat:0,q:x?x.q:0,tk:x&&x.q?x.fat/x.q:tkTime,tkProprio:!!(x&&x.q),no:ed.sel.has(k),ativoCad:isTrue(c.Ativo)}; });
+  // distribuição: manuais fixos; o resto da meta vai pelos pesos (faturado do ano base; novato = média × produtividade do 1º ano) ou igual
+  const no=R.filter(r=>r.no), fixos=no.filter(r=>ed.manual[r.k]!=null&&ed.manual[r.k]!==''), livres=no.filter(r=>!fixos.includes(r));
+  const resto=Math.max(0,(meta||0)-soma(fixos,r=>+ed.manual[r.k]||0));
+  const peso=r=>ed.dist==='igual'?1:(r.fat||prodA*ramp);
+  const sp=soma(livres,peso)||1;
+  no.forEach(r=>{ r.meta=fixos.includes(r)?(+ed.manual[r.k]||0):Math.round(resto*peso(r)/sp/1000)*1000; r.man=fixos.includes(r); r.nec=r.tk?r.meta/r.tk:null; });
+  const totM=soma(no,r=>r.meta), dif=(meta||0)-totM;
+  S._timeRows=R; S._timeMeta={prox,ano,meta};
+  const ord=[...R].sort((a,b)=>(b.no-a.no)||(b.fat-a.fat)||a.nome.localeCompare(b.nome,'pt'));
+  return '<div class="card mt" style="box-shadow:none;border:1px solid var(--line)"><div class="card-h"><div><h3 style="margin:0">Time de '+prox+' e meta por vendedor</h3><div class="hint">Marque quem conta para '+prox+' (não muda nada de '+ano+'). A meta de '+brlC(meta)+' é dividida entre os marcados; você pode digitar a meta de alguém e o resto se ajusta. Ticket médio = faturamento de máquinas em '+ano+' ÷ máquinas vendidas (sem histórico: média do time, '+brlC(tkTime)+').</div></div>'+
+    '<div class="row" style="gap:6px;flex-wrap:wrap"><select onchange="S.timeEd.dist=this.value;S.timeEd.sujo=true;renderEquipePlano()"><option value="prop"'+(ed.dist==='prop'?' selected':'')+'>Proporcional ao faturado de '+ano+'</option><option value="igual"'+(ed.dist==='igual'?' selected':'')+'>Igual entre o time</option></select>'+
+    '<button class="btn sm" onclick="sugerirTime()">✨ Sugerir: quem vendeu em '+ano+' e está ativo</button><button class="btn sm" onclick="S.timeEd.manual={};S.timeEd.sujo=true;renderEquipePlano()">↺ Limpar metas digitadas</button><button class="btn pri sm" onclick="salvarTime()">💾 Salvar time'+(ed.sujo?' *':'')+'</button><button class="btn sm" onclick="salvarMetasTime()" title="Grava a meta de cada vendedor do time como meta mensal de '+prox+' (nível Vendedor), pela sazonalidade de '+ano+'">📅 Salvar como metas por vendedor</button></div></div>'+
+    '<div class="row mt small" style="gap:18px;flex-wrap:wrap"><span><b>'+no.length+'</b> no time</span><span>Meta distribuída: <b>'+brl(totM)+'</b> de '+brl(meta||0)+(Math.abs(dif)>1000?' <span class="tag '+(dif>0?'warn':'bad')+'">'+(dif>0?'faltam '+brl(dif):'passou '+brl(-dif))+'</span>':' ✔')+'</span><span>Meta média por vendedor: <b>'+brlC(no.length?totM/no.length:0)+'</b>/ano • '+brlC(no.length?totM/no.length/12:0)+'/mês</span><span>Máquinas necessárias: <b>'+num(Math.round(soma(no,r=>r.nec||0)))+'</b>/ano</span></div>'+
+    '<div class="tbl-wrap mt" style="max-height:520px"><table class="t"><tr><th class="c">No time</th><th>Vendedor</th><th>Unidade</th><th class="n">Faturado '+ano+'</th><th class="n">Máquinas '+ano+'</th><th class="n">Ticket médio</th><th class="n">Meta '+prox+'</th><th class="n">Meta/mês</th><th class="n">vs '+ano+'</th><th class="n">Máquinas a vender</th><th class="n">por mês</th></tr>'+
+    ord.map(r=>{ const k=esc(r.k).replace(/'/g,"\\'"); return '<tr'+(r.no?'':' style="opacity:.55"')+'><td class="c"><input type="checkbox" style="width:auto" '+(r.no?'checked':'')+' onchange="marcarTime(\''+k+'\',this.checked)"></td><td><b>'+esc(r.nome)+'</b>'+(!r.ativoCad?' <span class="tag" style="background:#fbebeb;color:#333">inativo no cadastro</span>':'')+(r.no&&!r.fat?' <span class="tag" style="background:#e7f1fb;color:#333">sem venda em '+ano+'</span>':'')+'</td><td>'+esc(r.uni)+'</td><td class="n">'+(r.fat?brl(r.fat):'—')+'</td><td class="n">'+(r.q?num(r.q):'—')+'</td><td class="n">'+brlC(r.tk)+(r.tkProprio?'':' <span class="muted small">(time)</span>')+'</td>'+
+      '<td class="n edit">'+(r.no?'<input type="number" step="10000" min="0" style="width:120px;text-align:right'+(r.man?';font-weight:700;border-color:var(--brand)':'')+'" value="'+r.meta+'" title="Digite para fixar a meta deste vendedor" onchange="S.timeEd.manual[\''+k+'\']=this.value===\'\'?null:+this.value;S.timeEd.sujo=true;renderEquipePlano()">':'—')+'</td>'+
+      '<td class="n">'+(r.no?brlC(r.meta/12):'—')+'</td><td class="n">'+(r.no&&r.fat?'<span style="color:'+(r.meta>r.fat*1.3?'var(--bad)':r.meta>r.fat?'var(--warn)':'var(--good)')+'">'+(r.meta>=r.fat?'+':'')+pct(r.meta/r.fat-1,0)+'</span>':'—')+'</td><td class="n">'+(r.no&&r.nec!=null?'<b>'+num(Math.ceil(r.nec))+'</b>':'—')+'</td><td class="n">'+(r.no&&r.nec!=null?(r.nec/12).toFixed(1).replace('.',','):'—')+'</td></tr>'; }).join('')+
+    '</table></div><div class="hint mt">"vs '+ano+'": quanto a meta de '+prox+' representa a mais (ou a menos) que o vendedor faturou em '+ano+'. Máquinas a vender = meta ÷ ticket médio. O time salvo aqui passa a valer para os cards acima e para a capacidade; o cadastro de vendedores não muda.</div></div>';
+}
+function marcarTime(k,on){ if(on) S.timeEd.sel.add(k); else { S.timeEd.sel.delete(k); delete S.timeEd.manual[k]; } S.timeEd.sujo=true; renderEquipePlano(); }
+function sugerirTime(){ const cad=vendCad(); S.timeEd.sel=new Set((S._timeRows||[]).filter(r=>r.fat>0&&r.ativoCad).map(r=>r.k)); S.timeEd.sujo=true; renderEquipePlano(); }
+async function salvarTime(){
+  const e=S.timeEd; const nomeDe=new Map((S._timeRows||[]).map(r=>[r.k,r.nome]));
+  const obj={sel:[...e.sel].map(k=>nomeDe.get(k)||k),manual:Object.fromEntries(Object.entries(e.manual).filter(([k,v])=>v!=null&&v!==''&&e.sel.has(k))),dist:e.dist,salvoEm:hojeISO()};
+  loading(true,'Salvando time de '+e.ano+'…');
+  try{ const cfg=await api('salvarConfig',{['TIME_'+e.ano]:JSON.stringify(obj)}); if(cfg) S.boot.config=Object.assign(S.boot.config||{},cfg); S.boot.config['TIME_'+e.ano]=JSON.stringify(obj); e.sujo=false; toast('Time de '+e.ano+' salvo: '+obj.sel.length+' vendedor(es) ✔'); renderEquipePlano(); }catch(err){ erro(err); }
+  loading(false);
+}
+async function salvarMetasTime(){
+  const {prox,ano}=S._timeMeta||{}; const rows=(S._timeRows||[]).filter(r=>r.no&&r.meta>0); if(!rows.length) return toast('Marque o time e confira as metas antes.',true);
+  // sazonalidade: peso de cada mês nas vendas de equipamentos do ano base
+  const pm=[...Array(12)].map((_,i)=>soma(S.vendas.filter(v=>v.y===ano&&v.m===i+1&&v.cat==='Equipamento'),v=>v.v)); const t=soma(pm)||1; const pf=pm.some(x=>!x)?pm.map(x=>(x/t+1/12)/2):pm.map(x=>x/t);
+  if((S.boot.metas||[]).some(m=>+m.Ano===prox&&m.Nivel==='Vendedor')&&!confirm('Já existem metas por vendedor de '+prox+'. Substituir pelas metas do time?')) return;
+  const lin=[]; rows.forEach(r=>pf.forEach((p,i)=>lin.push({Nome:r.nome,Mes:i+1,Meta_Valor:Math.round(r.meta*p/100)*100})));
+  loading(true,'Salvando metas por vendedor…');
+  try{ S.boot.metas=await api('salvarMetas',prox,'Vendedor',lin); toast('Metas por vendedor de '+prox+' salvas para '+rows.length+' vendedor(es) ✔'); renderMetas(); }catch(e){ erro(e); }
+  loading(false);
+}
+
 function csvEqPlano(){ const L=[['Vendedor','Situacao','Unidade','Gestor','Faturamento','Transacional','Industrial','Maquinas','Clientes','Clientes_so_dele','Valor_clientes_so_dele','Meses_com_venda','Ultima_venda']].concat((S._eqPlano||[]).map(x=>[x.nome,x.st,x.uni,x.ges,x.fat,x.tr,x.ind,x.q,x.cli,x.exc,x.excV,x.meses,x.ult].map(v=>typeof v==='number'?String(Math.round(v*100)/100).replace('.',','):v)));
   const csv='﻿'+L.map(r=>r.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(';')).join('\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='equipe_planejamento.csv'; a.click(); }
 
