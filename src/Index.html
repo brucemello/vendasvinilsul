@@ -102,7 +102,11 @@ table.t tr:hover td{background:#fafcff}
 table.t .n{text-align:right;font-variant-numeric:tabular-nums}
 table.t .c{text-align:center}
 table.t input,table.t select{width:100%;padding:5px 7px;border-radius:6px}
-#tblVen table.t tr>*:first-child,#tblGes table.t tr>*:first-child,#tblProd table.t tr>*:first-child{position:sticky;left:0;z-index:2;background:var(--surface,#fff)}
+#tblVen table.t tr>*:nth-child(-n+2),#tblGes table.t tr>*:nth-child(-n+2),#tblProd table.t tr>*:nth-child(-n+2){position:sticky;z-index:2;background:var(--surface,#fff)}
+#tblVen table.t tr>*:first-child,#tblGes table.t tr>*:first-child,#tblProd table.t tr>*:first-child{left:0;width:56px;min-width:56px;max-width:56px;text-align:center}
+#tblVen table.t tr>*:nth-child(2),#tblGes table.t tr>*:nth-child(2),#tblProd table.t tr>*:nth-child(2){left:56px;box-shadow:2px 0 0 var(--line,#e4e7ec)}
+#tblVen table.t th,#tblGes table.t th,#tblProd table.t th{z-index:3}
+#tblVen table.t th:nth-child(-n+2),#tblGes table.t th:nth-child(-n+2),#tblProd table.t th:nth-child(-n+2){background:var(--surface-2);z-index:4}
 table.t td.edit{padding:3px 4px}
 .mini-bar{display:inline-block;width:70px;height:6px;background:var(--line-2);border-radius:4px;vertical-align:middle;margin-left:6px;overflow:hidden}
 .mini-bar i{display:block;height:100%;background:var(--s1)}
@@ -308,7 +312,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
     <!-- ================= METAS ================= -->
     <section class="page" id="p-metas">
       <div class="card"><div class="card-h"><div><h3>Metas por filial e trimestre</h3><div class="hint">Cadastro oficial das metas: amarelo = transacional, rosa = industrial. Cada mês do painel recebe 1/3 da meta do trimestre. Embaixo de cada meta: realizado e atingimento (equipamentos).</div></div>
-        <div class="row"><label class="small muted" style="display:flex;gap:6px;align-items:center">Ano <select id="mfAno" onchange="S.mfEdit=null;renderMetasFilial()"></select></label><button class="btn pri sm" onclick="salvarMetasFilialUI()">💾 Salvar metas por filial</button></div></div>
+        <div class="row"><label class="small muted" style="display:flex;gap:6px;align-items:center">Ano <select id="mfAno" onchange="S.mfEdit=null;renderMetasFilial()"></select></label><button class="btn sm" onclick="preencherFilialPelaProjecao()" title="Divide a meta de cada linha (metas salvas ou proposta do planejamento) entre as regionais, pela participação de cada uma nas vendas do ano anterior">📈 Preencher pela projeção</button><button class="btn pri sm" onclick="salvarMetasFilialUI()">💾 Salvar metas por filial</button></div></div>
         <div id="mfTabelas"></div></div>
       <div class="card mt"><h3 id="projTitulo">Projeção do ano</h3><div class="hint">Realizado + ritmo médio aplicado aos meses que faltam (respeita os filtros)</div>
         <div class="grid g-kpi" id="cenarios"></div>
@@ -619,6 +623,7 @@ const MOCK = {
   sincronizarEquipe: () => ({gestoresNovos:0,vendedoresNovos:0,gestores:DEMO.gestores,vendedores:DEMO.vendedores}),
   perguntarGemini: () => { throw new Error('Prévia: a análise com Gemini funciona depois de instalado no Apps Script.'); },
   removerVendas: (ch) => { const n=DEMO.vendas.length; DEMO.vendas=DEMO.vendas.filter(r=>!ch.includes(r[20])); return n-DEMO.vendas.length; },
+  salvarMetasFilial: (ano,l) => (S.boot.metasFilial||[]).filter(r=>+r.Ano!==+ano).concat(l.map(r=>Object.assign({Ano:ano,Atualizado_Em:'agora'},r))),
   chatPagina: (pag,q,h,ctx) => { const c=JSON.parse(ctx); return {resposta:'## Prévia\nNo Apps Script o Gemini responde aqui. Contexto enviado da página **'+pag+'**: '+c.conteudoDaTela.length+' caracteres de tela'+(c.dadosAgregados?' + dados agregados':'')+'.',modelo:'preview'}; },
   testarGemini: () => { throw new Error('Disponível no Apps Script.'); }, listarModelosGemini: () => ['gemini-3.6-flash','gemini-3.5-flash','gemini-3.5-flash-lite'],
   testarAutomacao: () => 'Prévia: no Apps Script este teste envia o e-mail para você.', executarAutomacaoAgora: () => 'Prévia: disparo simulado.',
@@ -1046,6 +1051,39 @@ function csvMemReal(){ const fonteN=v=>v.fonte==='NF'?'CMP':'Representacao';
   const csv='﻿'+L.map(r=>r.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(';')).join('\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='memoria_realizado.csv'; a.click(); }
 
+async function excluirMetasUI(ano,niv){
+  const extra=niv==='Geral'&&(S.boot.metas||[]).some(m=>+m.Ano===ano&&m.Nivel==='Linha');
+  const msg='Excluir as metas "'+niv+'" de '+ano+'?'+(extra?'\n\nAs metas por Linha de '+ano+' (geradas junto com a Geral) também serão excluídas.':'')+'\n\nIsso não tem desfazer.';
+  if(!confirm(msg)) return;
+  loading(true,'Excluindo metas…');
+  try{
+    if(niv==='Por filial'){ S.boot.metasFilial=await api('salvarMetasFilial',ano,[]); S._mapaReg=null; S.mfEdit=null; }
+    else { if(extra) await api('salvarMetas',ano,'Linha',[]); S.boot.metas=await api('salvarMetas',ano,niv,[]); }
+    if(S.gridMetas&&S.gridMetas.ano===ano) S.gridMetas=null;
+    toast('Metas "'+niv+'" de '+ano+' excluídas'); renderMetas(); if(typeof renderTudo==='function') try{ renderTudo(); }catch(e){}
+  }catch(e){ erro(e); }
+  loading(false);
+}
+/** distribui a meta de cada linha (metas salvas do ano ou proposta na tela) entre as regionais, por trimestre, pela participação nas vendas do ano anterior */
+function preencherFilialPelaProjecao(){
+  const e=S.mfEdit, ano=e.ano;
+  const ms=(S.boot.metas||[]).filter(m=>+m.Ano===ano);
+  const mesLin=lin=>{ const g=S.gridMetas; if(g&&g.ano===ano&&g.porLinha){ const l=g.linhas.find(x=>x.n===lin); if(l) return {m:l.m,fonte:'proposta do planejamento (não salva)'}; }
+    if(g&&g.ano===ano&&g.nivel==='Linha'){ const l=g.linhas.find(x=>x.n===lin); if(l) return {m:l.m,fonte:'proposta do planejamento (não salva)'}; }
+    const x=ms.filter(m=>m.Nivel==='Linha'&&m.Nome===lin); if(x.length) return {m:[...Array(12)].map((_,i)=>soma(x.filter(m=>+m.Mes===i+1),m=>+m.Meta_Valor||0)),fonte:'metas salvas de '+ano};
+    return null; };
+  const T=mesLin('Transacional'), I=mesLin('Industrial');
+  if(!T&&!I) return toast('Não há metas por linha de '+ano+'. Gere a proposta no Planejamento de metas (nível Geral) ou salve as metas antes.',true);
+  if(e.linhas.some(r=>[1,2,3,4].some(q=>+r['T'+q]))&&!confirm('Substituir os valores que estão na tabela de '+ano+' pela projeção? (só grava quando você clicar em Salvar metas por filial)')) return;
+  const base=S.vendas.filter(v=>v.y===ano-1&&v.cat==='Equipamento');
+  [['Transacional',T],['Industrial',I]].forEach(([lin,M])=>{ if(!M) return;
+    const regs=e.linhas.filter(r=>r.Linha===lin); const fat=regs.map(r=>{ const U=unidadesDe(r.Unidades); return soma(base.filter(v=>v.lin===lin&&U.includes(v.uni)),v=>v.v); });
+    const tot=soma(fat); regs.forEach((r,k)=>{ const sh=tot?fat[k]/tot:1/regs.length; [1,2,3,4].forEach(q=>{ r['T'+q]=Math.round(sh*soma(M.m.slice((q-1)*3,q*3))/1000)*1000; }); });
+  });
+  renderMetasFilial();
+  toast('Tabela preenchida pela '+((T||I).fonte)+', dividida pela participação de cada regional nas vendas de '+(ano-1)+'. Confira e clique em Salvar metas por filial.');
+}
+
 function renderMetasFilial(){
   const c=infoCorte(), y0=c?c.y:new Date().getFullYear();
   const anos=[...new Set([y0,y0+1].concat((S.boot.metasFilial||[]).map(r=>+r.Ano)))].sort();
@@ -1175,7 +1213,10 @@ function renderMetas(){
   $('mBase').innerHTML=anos.map(a=>'<option value="'+a+'">'+a+(c&&a===c.y&&!(c.m===12&&c.completo)?' (com projeção do restante)':'')+'</option>').join(''); if(cur) $('mBase').value=cur;
   // resumo
   const ms=S.boot.metas||[]; const g=grupo(ms,m=>m.Ano+'|'+m.Nivel);
-  $('resumoMetas').innerHTML = ms.length?'<table class="t"><tr><th>Ano</th><th>Nível</th><th class="n">Itens</th><th class="n">Meta anual</th><th>Atualizado</th></tr>'+[...g].sort().map(([k,a])=>{const [ano,niv]=k.split('|'); return '<tr><td>'+ano+'</td><td>'+niv+'</td><td class="n">'+new Set(a.map(x=>x.Nome)).size+'</td><td class="n">'+brl(soma(a,x=>+x.Meta_Valor||0))+'</td><td class="muted">'+esc(a[0].Atualizado_Em||'')+'</td></tr>';}).join('')+'</table>':'<div class="empty">Nenhuma meta cadastrada ainda.</div>';
+  const mf=S.boot.metasFilial||[], gf=[...grupo(mf,r=>String(r.Ano))];
+  const lin=[...[...g].map(([k,a])=>{const [ano,niv]=k.split('|'); return {ano,niv,n:new Set(a.map(x=>x.Nome)).size+' '+(niv==='Geral'?'':niv==='Linha'?'linha(s)':niv.toLowerCase()+'(es)'),v:soma(a,x=>+x.Meta_Valor||0),at:a[0].Atualizado_Em||''};}),
+    ...gf.map(([ano,a])=>({ano,niv:'Por filial',n:a.length+' regional(is)',v:soma(a,r=>(+r.T1||0)+(+r.T2||0)+(+r.T3||0)+(+r.T4||0)),at:a[0].Atualizado_Em||''}))].sort((a,b)=>a.ano-b.ano||a.niv.localeCompare(b.niv));
+  $('resumoMetas').innerHTML = lin.length?'<table class="t"><tr><th>Ano</th><th>Nível</th><th class="n">Itens</th><th class="n">Meta anual</th><th>Atualizado</th><th></th></tr>'+lin.map(r=>'<tr><td>'+r.ano+'</td><td>'+esc(r.niv)+'</td><td class="n">'+esc(r.n)+'</td><td class="n">'+brl(r.v)+'</td><td class="muted">'+esc(String(r.at))+'</td><td><button class="btn ghost sm danger" title="Excluir as metas '+esc(r.niv)+' de '+r.ano+'" onclick="excluirMetasUI('+r.ano+',\''+esc(r.niv)+'\')">🗑 Excluir</button></td></tr>').join('')+'</table><div class="hint mt">Metas de teste? Use 🗑 Excluir na linha. A meta Geral criada pelo planejamento com transacional/industrial grava também o nível Linha: exclua os dois.</div>':'<div class="empty">Nenhuma meta cadastrada ainda.</div>';
 }
 /** filtros do topo que valem para o planejamento (não usa período nem produto) */
 function escopoPlan(v){ const f=S.f; return (!f.ges||v.ges===f.ges)&&(!f.vend||v.vend===f.vend)&&(!f.uni||v.uni===f.uni)&&(!f.uf||v.uf===f.uf)&&(!f.lin||v.lin===f.lin)&&(!f.reg||regionalDe(v.lin,v.uni)===f.reg); }
@@ -1285,7 +1326,7 @@ async function salvarMetasGrid(){
     const lin=manter('Linha',g.linhas.map(l=>l.n)), ger=[]; g.linhas.forEach(l=>l.m.forEach((v,i)=>lin.push({Nome:l.n,Mes:i+1,Meta_Valor:v})));
     for(let i=0;i<12;i++) ger.push({Nome:'Geral',Mes:i+1,Meta_Valor:soma(lin.filter(x=>x.Mes===i+1),x=>x.Meta_Valor)});
     loading(true,'Salvando metas…');
-    try{ await api('salvarMetas',g.ano,'Linha',lin); S.boot.metas=await api('salvarMetas',g.ano,'Geral',ger); toast('Metas de '+g.ano+' salvas: transacional, industrial e geral ✔'); renderMetas(); }catch(e){erro(e);} loading(false);
+    try{ await api('salvarMetas',g.ano,'Linha',lin); S.boot.metas=await api('salvarMetas',g.ano,'Geral',ger); toast('Metas de '+g.ano+' salvas: transacional, industrial e geral ✔'+((S.boot.metasFilial||[]).some(r=>+r.Ano===g.ano)?'':'. Para levar às regionais, use 📈 Preencher pela projeção em Metas por filial ('+g.ano+').')); renderMetas(); }catch(e){erro(e);} loading(false);
     return;
   }
   const un=g.nivel==='Modelo';
@@ -1969,9 +2010,9 @@ async function desfazer(id){ if(!confirm('Remover da base todas as vendas da imp
 /* ---------- CADASTROS */
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{ document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b)); ['ges','ven','prod','uni'].forEach(t=>$('cad'+t[0].toUpperCase()+t.slice(1)).style.display=b.dataset.t===t?'block':'none'); });
 const CAMPOS={
-  ges:[['Nome','text'],['Email','email'],['Telefone','text'],['Unidade','uni'],['Ativo','chk'],['Observacao','text']],
-  ven:[['Nome','text'],['Gestor','ges'],['Unidade','uni'],['Email','email'],['Telefone','text'],['Ativo','chk'],['Admissao','date'],['Observacao','text']],
-  prod:[['Modelo','text'],['Descricao','text'],['Linha','sel:Transacional|Industrial'],['Categoria','sel:Equipamento|Suprimento/Peça'],['Custo_Unitario','number'],['Lead_Time_Dias','number'],['Estoque_Minimo','number'],['Familia','sel:Sublimação|Comunicação Visual|DTF & DTG|UV & Técnica|Outros'],['Ativo','chk'],['Observacao','text']],
+  ges:[['Ativo','chk'],['Nome','text'],['Email','email'],['Telefone','text'],['Unidade','uni'],['Observacao','text']],
+  ven:[['Ativo','chk'],['Nome','text'],['Gestor','ges'],['Unidade','uni'],['Email','email'],['Telefone','text'],['Admissao','date'],['Observacao','text']],
+  prod:[['Ativo','chk'],['Modelo','text'],['Descricao','text'],['Linha','sel:Transacional|Industrial'],['Categoria','sel:Equipamento|Suprimento/Peça'],['Custo_Unitario','number'],['Lead_Time_Dias','number'],['Estoque_Minimo','number'],['Familia','sel:Sublimação|Comunicação Visual|DTF & DTG|UV & Técnica|Outros'],['Observacao','text']],
   uni:[['Codigo_Estoque','text'],['Cidade','text'],['Unidade_Venda','uni'],['Observacao','text']]
 };
 const CAD_TAB={ges:['Gestores','gestores','Nome'],ven:['Vendedores','vendedores','Nome'],prod:['Produtos','produtos','Modelo'],uni:['Unidades','unidades','Codigo_Estoque']};
