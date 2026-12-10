@@ -5,7 +5,7 @@
 
 const COMPROMISSOS_ = ['Commit', 'Provável', 'Upside', 'Adiada', 'Perdida'];
 const FOTOS_PIPELINE_ = 6;   // fotos do funil mantidas (Desfazer volta para a anterior)
-const FOTOS_FECH_MES_ = 3;   // fotos por mês do relatório de fechamento
+const FOTOS_FECH_MES_ = 3;   // últimos relatórios de fechamento guardados (o painel usa o mais recente)
 
 const isoCel_ = v => v instanceof Date ? fmtDate_(v) : String(v === null || v === undefined ? '' : v).slice(0, 10);
 
@@ -127,7 +127,7 @@ function gravarFechamento_(p, id, agora) {
   const foto = fmtDate_(agora);
   appendRows_(SH.FECH, p.registros.map(r => [id, p.mesRef, foto, r.opp, r.vendedor, r.gestor, r.unidade, r.fechamento, r.fase, r.produto,
     r.modelo, r.marca, r.categoria, r.linha, r.preco, r.valorOpp, r.cidade, r.uf, r.criado, r.atividade, r.tradein]));
-  podarFotos_(SH.FECH, FOTOS_FECH_MES_, 1);
+  podarFotos_(SH.FECH, FOTOS_FECH_MES_, -1);
   return res;
 }
 
@@ -143,21 +143,21 @@ function lerFechamentoPlanilha_() {
   const vazio = { fotos: [], linhas: [], alinhamentos: [], meses: [] };
   if (n < 1) return vazio;
   const v = sh.getRange(2, 1, n, HDR.Fechamento_Mes.length).getValues().filter(r => r[0]);
-  const ultPorMes = {}, fotos = {};
-  v.forEach(r => {
-    const mes = isoCel_(r[1]).slice(0, 7);
-    fotos[r[0]] = { id: r[0], mes: mes, data: isoCel_(r[2]) };
-    if (!ultPorMes[mes] || r[0] > ultPorMes[mes]) ultPorMes[mes] = r[0];
-  });
-  const meses = Object.keys(ultPorMes).sort().slice(-6);
-  const usar = {}; meses.forEach(m => { usar[ultPorMes[m]] = 1; });
+  // usa só o último relatório importado; cada oportunidade entra no mês da sua data de fechamento
+  const fotos = {}; let ult = '';
+  v.forEach(r => { fotos[r[0]] = { id: r[0], mes: isoCel_(r[1]).slice(0, 7), data: isoCel_(r[2]) }; if (String(r[0]) > ult) ult = String(r[0]); });
+  const mesDe = r => isoCel_(r[7]).slice(0, 7) || isoCel_(r[1]).slice(0, 7);
+  const atuais = v.filter(r => String(r[0]) === ult);
+  const cont = {}; atuais.forEach(r => { const m = mesDe(r); (cont[m] = cont[m] || {})[String(r[3])] = 1; });
+  const meses = Object.keys(cont).sort();
+  const usar = {}; usar[ult] = 1;
   const cad = {}; readTable_(SH.VEN).forEach(x => { cad[norm_(x.Nome)] = x; });
   const alin = readTable_(SH.ALIN).filter(a => meses.indexOf(String(a.Mes_Ref).slice(0, 7)) >= 0)
     .map(a => { a.Mes_Ref = String(a.Mes_Ref).slice(0, 7); a.Nova_Data = String(a.Nova_Data || '').slice(0, 10); return a; });
   return {
     fotos: Object.keys(fotos).sort().map(k => fotos[k]),
-    meses: meses.map(m => ({ mes: m, foto: fotos[ultPorMes[m]].data, importacao: ultPorMes[m] })),
-    linhas: v.filter(r => usar[r[0]]).map(r => [isoCel_(r[1]).slice(0, 7), String(r[3]), String(r[4]), String(r[5] || (cad[norm_(r[4])] || {}).Gestor || ''),
+    meses: meses.map(m => ({ mes: m, foto: fotos[ult].data, importacao: ult, n: Object.keys(cont[m]).length })),
+    linhas: atuais.map(r => [mesDe(r), String(r[3]), String(r[4]), String(r[5] || (cad[norm_(r[4])] || {}).Gestor || ''),
       String(r[6] || (cad[norm_(r[4])] || {}).Unidade || ''), isoCel_(r[7]), String(r[8]), String(r[9]), String(r[10]), String(r[11]), String(r[12]),
       String(r[13]), Number(r[14]) || 0, Number(r[15]) || 0, String(r[16]), String(r[17]), isoCel_(r[18]), isoCel_(r[19]), String(r[20])]),
     alinhamentos: alin

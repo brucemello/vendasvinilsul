@@ -81,8 +81,10 @@ function detectarTipo_(values) {
   for (let i = 0; i < Math.min(values.length, 40); i++) {
     const t = values[i].map(norm_);
     if (t.some(c => /^saldo/.test(c)) && t.some(c => /^codigo|^cod\.?$/.test(c))) return 'ESTOQUE';
-    if (t.some(c => /tipo de registro/.test(c)) || (t.some(c => /^fase/.test(c)) && t.some(c => /preco de venda/.test(c)))) return 'FUNIL';
-    if (t.some(c => /^data de fechamento/.test(c)) && t.some(c => /^preco total/.test(c)) && t.some(c => /propriet/.test(c))) return 'FECHAMENTO';
+    // só células curtas contam como cabeçalho: o bloco "Filtrado por" do Salesforce traz frases como "Tipo de registro de oportunidade igual a…"
+    const cab = t.filter(c => c.length <= 45);
+    if (cab.some(c => /^data de fechamento/.test(c)) && cab.some(c => /^preco total/.test(c)) && cab.some(c => /propriet/.test(c))) return 'FECHAMENTO';
+    if (cab.some(c => /tipo de registro/.test(c)) || (cab.some(c => /^fase/.test(c)) && cab.some(c => /preco de venda/.test(c)))) return 'FUNIL';
     if (t.some(c => /data emiss/.test(c)) && t.some(c => /valor total/.test(c))) return 'NF';
   }
   throw new Error('Formato não reconhecido. Esperado: relatório de NFs (Vendeu/Ganhou), Funil de Vendas de Máquinas, Máquinas com fechamento para este mês ou planilha de saldos de estoque.');
@@ -275,18 +277,19 @@ function parseFechamento_(values) {
       uf: String(get(row, 'uf') || '').trim().toUpperCase(), criado: parseDataISO_(get(row, 'criado')) || '',
       atividade: parseDataISO_(get(row, 'atividade')) || '', tradein: isTrue_(get(row, 'tradein')) ? 'S' : '' });
   }
-  // mês de referência = mês mais frequente das datas de fechamento
-  const cont = {}; regs.forEach(r => { if (r.fechamento) { const k = r.fechamento.slice(0, 7); cont[k] = (cont[k] || 0) + 1; } });
-  const mesRef = Object.keys(cont).sort((a, b) => cont[b] - cont[a])[0] || fmtDate_(new Date()).slice(0, 7);
-  return { tipo: 'FECHAMENTO', registros: regs, mesRef: mesRef, ignoradas: ignoradas };
+  // o relatório cobre vários meses de fechamento: o painel usa sempre o último relatório importado, mês a mês
+  const meses = [...new Set(regs.map(r => String(r.fechamento || '').slice(0, 7)).filter(String))].sort();
+  const mesRef = meses[0] || fmtDate_(new Date()).slice(0, 7);
+  return { tipo: 'FECHAMENTO', registros: regs, mesRef: mesRef, meses: meses, ignoradas: ignoradas };
 }
 
 function resumoFechamento_(p) {
   const opps = {}, vend = {};
   p.registros.forEach(r => { const o = opps[r.opp] = opps[r.opp] || { v: 0, maq: 0 }; o.v += r.preco; if (r.categoria === 'Equipamento') o.maq += r.preco; vend[r.vendedor] = 1; });
   const ks = Object.keys(opps);
-  const ant = lerFechamento_().fotos.filter(f => f.mes === p.mesRef).pop();
-  return { tipo: 'FECHAMENTO', lidas: p.registros.length, novas: p.registros.length, ignoradas: p.ignoradas, mesRef: p.mesRef,
+  const ant = lerFechamento_().fotos.slice(-1)[0];
+  const ms = p.meses || [p.mesRef];
+  return { tipo: 'FECHAMENTO', lidas: p.registros.length, novas: p.registros.length, ignoradas: p.ignoradas, mesRef: ms.length > 1 ? ms[0] + ' a ' + ms[ms.length - 1] : ms[0], meses: ms,
     oportunidades: ks.length, vendedores: Object.keys(vend).length, valorTotal: ks.reduce((s, k) => s + opps[k].v, 0),
     valorMaquinas: ks.reduce((s, k) => s + opps[k].maq, 0), substitui: !!ant, fotoAnterior: ant ? ant.data : '' };
 }
