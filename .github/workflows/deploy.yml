@@ -25,11 +25,10 @@ jobs:
             access_var: WEBAPP_ACCESS
           - alvo: Taís
             script_secret: SCRIPT_ID_TAIS
-            # A implantação criada pela Taís não pode ser atualizada pela conta do clasp (outro dono).
-            # Por isso o workflow mantém uma implantação própria ("painel-auto"), atualizada a cada push: a URL dela não muda.
+            # Só push: o Google só deixa implantar contas do mesmo domínio do dono do script (a Taís).
+            # A URL /dev (Testar implantações) roda sempre o código mais recente; a /exec só a Taís atualiza.
             deployment_secret: SEM_IMPLANTACAO
             access_var: WEBAPP_ACCESS_TAIS
-            auto_deploy: 'sim'
     env:
       SCRIPT_ID: ${{ secrets[matrix.script_secret] }}
       DEPLOYMENT_ID: ${{ secrets[matrix.deployment_secret] }}
@@ -93,24 +92,6 @@ jobs:
             echo "::error::Sem permissão para atualizar a implantação ${{ matrix.deployment_secret }}. Só a conta que criou a implantação pode atualizá-la: crie a implantação com a mesma conta do CLASPRC_JSON ou apague esse secret para só enviar o código."; exit 1
           fi
           [ "$status" -eq 0 ] && ! grep -qiE "^error|GaxiosError" deploy.log
-
-      - name: Implantação automática (URL fixa atualizada a cada push)
-        if: env.DEPLOYMENT_ID == '' && matrix.auto_deploy == 'sim'
-        run: |
-          DESC="painel-auto $(git log -1 --pretty=%h) $(git log -1 --pretty=%s | cut -c1-60)"
-          clasp list-deployments 2>&1 | tee dep.log || true
-          ID=$(grep -i "painel-auto" dep.log | grep -oE 'AKfy[A-Za-z0-9_-]+' | head -1)
-          if [ -z "$ID" ]; then
-            echo "Criando a implantação painel-auto…"
-            clasp create-deployment -d "$DESC" 2>&1 | tee cria.log
-            ID=$(grep -oE 'AKfy[A-Za-z0-9_-]+' cria.log | head -1)
-          else
-            clasp update-deployment "$ID" -d "$DESC" 2>&1 | tee upd.log
-            if grep -qiE "^error|GaxiosError|does not have permission" upd.log; then exit 1; fi
-          fi
-          [ -n "$ID" ] || { echo "::error::Não consegui criar/atualizar a implantação automática"; exit 1; }
-          echo "URL fixa (sempre atualizada): https://script.google.com/macros/s/$ID/exec"
-          echo "**URL do Web App (atualiza sozinha):** https://script.google.com/macros/s/$ID/exec" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Resumo
         if: always()
