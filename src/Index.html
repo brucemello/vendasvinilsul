@@ -320,7 +320,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
 
       <div class="card mt" id="cardPremissas">
         <div class="card-h"><div><h3>Premissas da projeção (gestora)</h3><div class="hint">Base anual, crescimento, curva sazonal mês a mês e participação de cada filial, como a gestora define. Com isso o painel gera as planilhas da estimativa (completa) e das metas para a diretoria (sintética), e pode gravar as metas do ano.</div></div>
-          <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" onclick="gerarXlsxEstimativa()">📊 Excel completo (estimativa)</button><button class="btn sm" onclick="gerarXlsxDiretoria()">📄 Excel diretoria (metas)</button><button class="btn sm" onclick="aplicarPremissas()" title="Grava as metas por linha (mês a mês), a geral e as metas por filial do ano">📅 Salvar como metas do ano</button><button class="btn pri sm" onclick="salvarPremissas()">💾 Salvar premissas</button></div></div>
+          <div class="row" style="gap:6px;flex-wrap:wrap"><span class="small muted" style="align-self:center">Estimativa completa:</span><button class="btn sm" onclick="gerarXlsxEstimativa('xlsx')">⬇ Excel</button><button class="btn sm" onclick="gerarXlsxEstimativa('gsheet')">🟩 Planilha Google</button><span class="small muted" style="align-self:center;margin-left:6px">Metas diretoria:</span><button class="btn sm" onclick="gerarXlsxDiretoria('xlsx')">⬇ Excel</button><button class="btn sm" onclick="gerarXlsxDiretoria('gsheet')">🟩 Planilha Google</button><button class="btn sm" onclick="aplicarPremissas()" title="Grava as metas por linha (mês a mês), a geral e as metas por filial do ano">📅 Salvar como metas do ano</button><button class="btn pri sm" onclick="salvarPremissas()">💾 Salvar premissas</button></div></div>
         <div id="premBox"></div>
       </div>
 
@@ -646,6 +646,7 @@ const MOCK = {
   perguntarGemini: () => { throw new Error('Prévia: a análise com Gemini funciona depois de instalado no Apps Script.'); },
   removerVendas: (ch) => { const n=DEMO.vendas.length; DEMO.vendas=DEMO.vendas.filter(r=>!ch.includes(r[20])); return n-DEMO.vendas.length; },
   salvarMetasFilial: (ano,l) => (S.boot.metasFilial||[]).filter(r=>+r.Ano!==+ano).concat(l.map(r=>Object.assign({Ano:ano,Atualizado_Em:'agora'},r))),
+  criarPlanilhaGoogle: (nome,b64) => ({id:'demo',url:'https://docs.google.com/spreadsheets/',nome:nome+' (prévia: '+Math.round(b64.length/1024)+' KB)'}),
   chatPagina: (pag,q,h,ctx) => { const c=JSON.parse(ctx); return {resposta:'## Prévia\nNo Apps Script o Gemini responde aqui. Contexto enviado da página **'+pag+'**: '+c.conteudoDaTela.length+' caracteres de tela'+(c.dadosAgregados?' + dados agregados':'')+'.',modelo:'preview'}; },
   testarGemini: () => { throw new Error('Disponível no Apps Script.'); }, listarModelosGemini: () => ['gemini-3.6-flash','gemini-3.5-flash','gemini-3.5-flash-lite'],
   testarAutomacao: () => 'Prévia: no Apps Script este teste envia o e-mail para você.', executarAutomacaoAgora: () => 'Prévia: disparo simulado.',
@@ -1325,9 +1326,18 @@ function xw(ws){
 }
 function nomeArq(t){ return t.replace(/[\\/:*?"<>|]+/g,'').replace(/\s+/g,'_'); }
 async function baixarWb(wb,nome){ const buf=await wb.xlsx.writeBuffer(); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})); a.download=nome; document.body.appendChild(a); a.click(); a.remove(); }
+/** entrega a planilha: download .xlsx ou planilha Google criada no Drive de quem gerou */
+async function entregarWb(wb,arq,modo,titulo){
+  if(modo!=='gsheet'){ await baixarWb(wb,arq); toast('Planilha gerada ✔ (veja os downloads)'); return; }
+  loading(true,'Criando a planilha no Google Drive…');
+  const buf=await wb.xlsx.writeBuffer(); let bin=''; const u8=new Uint8Array(buf); for(let i=0;i<u8.length;i+=0x8000) bin+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));
+  const r=await api('criarPlanilhaGoogle',titulo,btoa(bin));
+  $('modalBody').innerHTML='<div class="row"><h3 style="margin:0">Planilha Google criada ✔</h3><span class="sp"></span><button class="btn ghost sm" onclick="fecharModal()">✕</button></div><p class="mt"><b>'+esc(r.nome)+'</b> foi criada no seu Google Drive (Meu Drive), com as fórmulas: ao mudar as células amarelas, tudo recalcula.</p><p><a class="btn pri" href="'+esc(r.url)+'" target="_blank" rel="noopener">Abrir a planilha</a></p><p class="hint">Para compartilhar com a diretoria, use o botão Compartilhar da própria planilha. Cada geração cria uma planilha nova.</p>';
+  $('modal').querySelector('.modal').style.maxWidth='560px'; $('modal').classList.add('on');
+}
 function premOk(P){ if(Math.abs(soma(P.saz)-1)>0.0005){ toast('A curva sazonal soma '+pct(soma(P.saz),1)+'; ajuste para 100% antes de gerar.',true); return false; } return true; }
 /** planilha sintética: metas para a diretoria (transacional e industrial por filial e mês) */
-async function gerarXlsxDiretoria(){
+async function gerarXlsxDiretoria(modo){
   const P=premEd(); if(!premOk(P)) return; loading(true,'Gerando planilha da diretoria…');
   try{
     const EX=await carregarExcelJS(), wb=new EX.Workbook(), emp=(S.boot.config||{}).EMPRESA||'Vinilsul', ano=P.ano, n=P.filiais.length;
@@ -1364,11 +1374,11 @@ async function gerarXlsxDiretoria(){
     qs.forEach((q,k)=>{ const r=r0+2+k, col='DEFG'[k]; W.v('L'+r,q,{borda:true,b:true}); W.f('M'+r,'='+tn+'!'+col+t.RT,{fmt:FMT_R,borda:true}); W.f('N'+r,'='+col+ind.RT,{fmt:FMT_R,borda:true}); W.f('O'+r,'=M'+r+'+N'+r,{fmt:FMT_R,borda:true,b:true}); W.f('P'+r,'=IF($O$'+(r0+6)+'=0,0,O'+r+'/$O$'+(r0+6)+')',{fmt:FMT_P,borda:true,al:'center'}); });
     const rt=r0+6; W.v('L'+rt,'Total anual',{b:true,fill:XS.azulC}); ['M','N','O','P'].forEach(c=>W.f(c+rt,'=SUM('+c+(r0+2)+':'+c+(r0+5)+')',{fmt:c==='P'?FMT_P:FMT_R,b:true,fill:XS.azulC}));
     W.v('L'+(rt+1),'% mix',{i:true}); W.f('M'+(rt+1),'=IF(O'+rt+'=0,0,M'+rt+'/O'+rt+')',{fmt:FMT_P}); W.f('N'+(rt+1),'=IF(O'+rt+'=0,0,N'+rt+'/O'+rt+')',{fmt:FMT_P}); W.f('O'+(rt+1),'=IF(O'+rt+'=0,0,O'+rt+'/O'+rt+')',{fmt:FMT_P});
-    await baixarWb(wb,nomeArq('Metas_'+ano+'_'+emp+'_Diretoria')+'.xlsx'); toast('Planilha da diretoria gerada ✔');
+    await entregarWb(wb,nomeArq('Metas_'+ano+'_'+emp+'_Diretoria')+'.xlsx',modo,'Metas '+ano+' — '+emp+' — Diretoria');
   }catch(e){ erro(e); } loading(false);
 }
 /** planilha completa: premissas, matrizes por mês e filial, cenários, base real do ano base, referências e base vertical para BI */
-async function gerarXlsxEstimativa(){
+async function gerarXlsxEstimativa(modo){
   const P=premEd(); if(!premOk(P)) return; loading(true,'Gerando planilha da estimativa…');
   try{
     const EX=await carregarExcelJS(), wb=new EX.Workbook(), emp=(S.boot.config||{}).EMPRESA||'Vinilsul', ano=P.ano, ab=P.anoBase, n=P.filiais.length, B=baseCmpUnidades(ab);
@@ -1482,7 +1492,7 @@ async function gerarXlsxEstimativa(){
     wsV.autoFilter='A3:Q'+(rv-1);
     // ordem das abas como no modelo da gestora
     wb.calcProperties.fullCalcOnLoad=true;
-    await baixarWb(wb,nomeArq('Estimativa_'+ano+'_Mensal_por_Filial_'+emp)+'.xlsx'); toast('Planilha da estimativa gerada ✔');
+    await entregarWb(wb,nomeArq('Estimativa_'+ano+'_Mensal_por_Filial_'+emp)+'.xlsx',modo,'Estimativa '+ano+' mensal por filial — '+emp);
   }catch(e){ erro(e); } loading(false);
 }
 

@@ -305,3 +305,20 @@ function regraFunilMes_(r, ctx) {
 function getModeloApresentacao() {
   return HtmlService.createHtmlOutputFromFile('ModeloPptx').getContent().trim();
 }
+
+/** Cria uma planilha Google (no Drive de quem gerou) convertendo o .xlsx montado no painel. Precisa do escopo drive.file. */
+function criarPlanilhaGoogle(nome, base64) {
+  const bytes = Utilities.base64Decode(base64);
+  const meta = { name: String(nome || 'Planilha').replace(/\.xlsx$/i, ''), mimeType: 'application/vnd.google-apps.spreadsheet' };
+  const limite = 'xx' + Utilities.getUuid().replace(/-/g, '');
+  const corpo = Utilities.newBlob('--' + limite + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) +
+    '\r\n--' + limite + '\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n').getBytes()
+    .concat(bytes).concat(Utilities.newBlob('\r\n--' + limite + '--').getBytes());
+  const res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink,name', {
+    method: 'post', contentType: 'multipart/related; boundary=' + limite, payload: corpo,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+  });
+  if (res.getResponseCode() !== 200) throw new Error('Não consegui criar a planilha no Google Drive (' + res.getResponseCode() + '): ' + res.getContentText().slice(0, 300));
+  const j = JSON.parse(res.getContentText());
+  return { id: j.id, url: j.webViewLink || ('https://docs.google.com/spreadsheets/d/' + j.id + '/edit'), nome: j.name };
+}
