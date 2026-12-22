@@ -318,6 +318,12 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
         <div class="grid g-kpi" id="cenarios"></div>
         <div class="chart-box mt"><canvas id="chProj"></canvas></div></div>
 
+      <div class="card mt" id="cardPremissas">
+        <div class="card-h"><div><h3>Premissas da projeção (gestora)</h3><div class="hint">Base anual, crescimento, curva sazonal mês a mês e participação de cada filial, como a gestora define. Com isso o painel gera as planilhas da estimativa (completa) e das metas para a diretoria (sintética), e pode gravar as metas do ano.</div></div>
+          <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" onclick="gerarXlsxEstimativa()">📊 Excel completo (estimativa)</button><button class="btn sm" onclick="gerarXlsxDiretoria()">📄 Excel diretoria (metas)</button><button class="btn sm" onclick="aplicarPremissas()" title="Grava as metas por linha (mês a mês), a geral e as metas por filial do ano">📅 Salvar como metas do ano</button><button class="btn pri sm" onclick="salvarPremissas()">💾 Salvar premissas</button></div></div>
+        <div id="premBox"></div>
+      </div>
+
       <div class="card mt">
         <div class="card-h"><div><h3>Planejamento de metas</h3><div class="hint">Gere uma proposta a partir do histórico, ajuste o que quiser e salve</div></div></div>
         <div class="form">
@@ -327,7 +333,7 @@ pre{white-space:pre-wrap;font-size:11.5px;background:#fff;border:1px solid var(-
           <label>Crescimento transacional (%)<input type="number" id="mCrescT" step="0.5" placeholder="= crescimento geral"></label>
           <label>Crescimento industrial (%)<input type="number" id="mCrescI" step="0.5" placeholder="= crescimento geral"></label>
           <label>Nível<select id="mNivel"><option>Geral</option><option>Linha</option><option>Gestor</option><option>Vendedor</option><option>Unidade</option><option value="Modelo">Modelo (unidades)</option></select></label>
-          <label>Sazonalidade<select id="mSaz"><option value="hist">Histórica (perfil do ano base)</option><option value="lin">Linear (12 meses iguais)</option></select></label>
+          <label>Sazonalidade<select id="mSaz"><option value="hist">Histórica (perfil do ano base)</option><option value="lin">Linear (12 meses iguais)</option><option value="ges">Da gestora (premissas do ano)</option></select></label>
           <label>Distribuição<select id="mDist"><option value="share">Proporcional à participação</option><option value="igual">Igual entre ativos</option></select></label>
         </div>
         <div class="row mt">
@@ -1203,6 +1209,283 @@ function renderEquipePlano(){
     '</table></div>'+
     '<div class="hint mt">Situação vem do cadastro: <b>Ativo</b> = marcado como ativo em Cadastros › Vendedores; <b>Desligado</b> = desmarcado; <b>Fora do cadastro</b> = vendeu mas não está cadastrado. "Clientes só dele" = clientes que só esse vendedor atendeu no ano, ou seja, a carteira que precisa de um novo responsável. No planejamento de metas por vendedor, só os ativos recebem meta, e a fatia de quem saiu é redistribuída entre eles.</div>';
 }
+/* ---------- PREMISSAS DA PROJEÇÃO (gestora): sazonalidade, bases, participação por filial; gera as planilhas */
+const MESES_C=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+const FASES_SAZ=['Baixa','Intermediário','Melhora','Cai','Alto'];
+const FILIAL_PADRAO={'VS-SP':['SP','São Paulo','21'],'VS-PR':['PR','Curitiba','11'],'VS-GO-151':['GO','Goiânia','151'],'VS-RJ-141':['RJ','Rio de Janeiro','141'],'VS-SC':['SC','Florianópolis','61'],'VS-RS':['RS','Porto Alegre','31'],'VS-DF-191':['DF','Brasília','191'],'VS-MG-171':['MG','Uberlândia','171']};
+function premAno(){ return S.premAno||(+((S.boot.metas||[]).map(m=>+m.Ano).concat((S.boot.metasFilial||[]).map(r=>+r.Ano)).filter(a=>a>new Date().getFullYear()).sort()[0])||new Date().getFullYear()+1); }
+function lerPremissas(ano){ try{ const p=JSON.parse((S.boot.config||{})['PREMISSAS_'+ano]||'null'); return p&&p.saz?p:null; }catch(e){ return null; } }
+/** realizado do ano base por unidade (equipamentos, NF do CMP), mês a mês, e por linha */
+function baseCmpUnidades(anoBase){
+  const vs=S.vendas.filter(v=>v.y===anoBase&&v.cat==='Equipamento'), R={};
+  vs.forEach(v=>{ const r=R[v.uni]=R[v.uni]||{m:Array(12).fill(0),q:Array(12).fill(0),nf:0,ind:0,tr:0}; if(v.fonte==='NF'){ r.m[v.m-1]+=v.v; r.q[v.m-1]+=v.q||1; r.nf+=v.v; } if(v.lin==='Industrial') r.ind+=v.v; else r.tr+=v.v; });
+  return R;
+}
+function premissasPadrao(ano){
+  const ab=ano-1, B=baseCmpUnidades(ab);
+  const unis=Object.keys(FILIAL_PADRAO).filter(u=>B[u]||true).concat(Object.keys(B).filter(u=>!FILIAL_PADRAO[u]&&B[u].nf>0));
+  const totNF=soma(unis,u=>(B[u]||{}).nf||0)||1, totI=soma(unis,u=>(B[u]||{}).ind||0);
+  const cad=(S.boot.unidades||[]);
+  const fil=unis.map(u=>{ const d=FILIAL_PADRAO[u]||[u.replace(/^VS-/,'').replace(/-\d+$/,''),'',(u.match(/\d+$/)||[''])[0]]; const c=cad.find(x=>x.Unidade_Venda===u)||{};
+    return {uni:u,cod:d[0],cidade:c.Cidade||d[1],emp:String(c.Codigo_Estoque||d[2]),pt:((B[u]||{}).nf||0)/totNF,pi:totI?((B[u]||{}).ind||0)/totI:((B[u]||{}).nf||0)/totNF}; });
+  // bases: metas por linha já salvas do ano, senão o ano base (completado com projeção)
+  const ms=(S.boot.metas||[]).filter(m=>+m.Ano===ano&&m.Nivel==='Linha');
+  const bT=ms.length?soma(ms.filter(m=>m.Nome==='Transacional'),m=>+m.Meta_Valor||0):Math.round(baseAnual(ab,'Transacional').total/100)*100;
+  const bI=ms.length?soma(ms.filter(m=>m.Nome==='Industrial'),m=>+m.Meta_Valor||0):Math.round(baseAnual(ab,'Industrial').total/100)*100;
+  // curva: histórico do ano base arredondado a 0,5%
+  const pm=baseAnual(ab).pm, t=soma(pm)||1; let saz=pm.map(x=>Math.round(x/t*200)/200); const d=Math.round((1-soma(saz))*1000)/1000; saz[saz.indexOf(Math.max(...saz))]+=d;
+  const med=1/12, fases=saz.map(x=>x<med*0.85?'Baixa':x>med*1.15?'Alto':'Intermediário');
+  return {ano,anoBase:ab,baseT:bT,baseI:bI,ajT:0,ajI:0,ajAlt:0,rotAlt:'Cenário alternativo (sem ajuste)',saz:saz.map(x=>Math.round(x*1000)/1000),fases,indCurva:'lin',filiais:fil,para:'Diretoria Comercial',de:''};
+}
+function premEd(){ const ano=premAno(); if(!S.prem||S.prem.ano!==ano) S.prem=JSON.parse(JSON.stringify(lerPremissas(ano)||premissasPadrao(ano))); return S.prem; }
+function renderPremissas(){
+  if(!$('premBox')) return;
+  const P=premEd(), ano=P.ano, ab=P.anoBase, B=baseCmpUnidades(ab);
+  const anos=[...new Set([new Date().getFullYear(),new Date().getFullYear()+1,ano].concat((S.boot.metas||[]).map(m=>+m.Ano)))].sort();
+  const T=P.baseT*(1+P.ajT), I=P.baseI*(1+P.ajI), sz=soma(P.saz), sT=soma(P.filiais,f=>f.pt), sI=soma(P.filiais,f=>f.pi);
+  const mf=(S.boot.metasFilial||[]).filter(r=>+r.Ano===ab&&r.Linha==='Transacional');
+  const metaBase=u=>soma(mf.filter(r=>unidadesDe(r.Unidades).includes(u)),r=>(+r.T1||0)+(+r.T2||0)+(+r.T3||0)+(+r.T4||0));
+  const inp=(path,v,w,step,pctv)=>'<input type="number" step="'+(step||'any')+'" style="width:'+(w||110)+'px;text-align:right;background:#fffbea" value="'+(pctv?Math.round(v*10000)/100:v)+'" onchange="premSet(\''+path+'\',this.value,'+(pctv?1:0)+')">';
+  const corF=f=>f==='Alto'?'background:#e6f4ea;color:#1e7e34':f==='Baixa'?'background:#fff4d6;color:#b26a00':'';
+  const curvaI=P.indCurva==='lin'?Array(12).fill(1/12):P.saz;
+  $('premBox').innerHTML=
+    '<div class="form mt" style="grid-template-columns:repeat(6,minmax(140px,1fr))">'+
+      '<label>Ano das metas<select onchange="S.premAno=+this.value;S.prem=null;renderPremissas()">'+anos.map(a=>'<option'+(a===ano?' selected':'')+'>'+a+'</option>').join('')+'</select></label>'+
+      '<label>Base anual transacional (R$)'+inp('baseT',P.baseT,150,1000)+'</label><label>Ajuste transacional (%)'+inp('ajT',P.ajT,90,0.1,1)+'</label>'+
+      '<label>Base anual industrial (R$)'+inp('baseI',P.baseI,150,1000)+'</label><label>Ajuste industrial (%)'+inp('ajI',P.ajI,90,0.1,1)+'</label>'+
+      '<label>Curva do industrial<select onchange="premSet(\'indCurva\',this.value)"><option value="lin"'+(P.indCurva==='lin'?' selected':'')+'>Linear (1/12, ciclo longo)</option><option value="saz"'+(P.indCurva==='saz'?' selected':'')+'>Mesma curva sazonal</option></select></label>'+
+      '<label>Valor retirado no cenário alternativo (R$)'+inp('ajAlt',P.ajAlt,150,1000)+'</label><label>Nome do cenário alternativo<input value="'+esc(P.rotAlt)+'" onchange="premSet(\'rotAlt\',this.value)"></label>'+
+      '<label>Para (diretoria)<input value="'+esc(P.para)+'" onchange="premSet(\'para\',this.value)"></label><label>De (gestora)<input value="'+esc(P.de)+'" placeholder="Nome e cargo" onchange="premSet(\'de\',this.value)"></label>'+
+    '</div>'+
+    '<div class="row mt small" style="gap:18px;flex-wrap:wrap"><span>Transacional '+ano+': <b>'+brl(T)+'</b></span><span>Industrial '+ano+': <b>'+brl(I)+'</b></span><span>Total: <b>'+brl(T+I)+'</b></span><span>Ano base para rateio e comparação: '+ab+'</span></div>'+
+    '<h4 class="mt">Curva sazonal mensal '+ano+' <span class="tag '+(Math.abs(sz-1)<0.0001?'good':'bad')+'">soma '+pct(sz,1)+(Math.abs(sz-1)<0.0001?' ✔':' — ajuste para 100%')+'</span></h4>'+
+    '<div class="row" style="gap:6px;margin-bottom:6px"><button class="btn ghost sm" onclick="premCurva(\'hist\')">Usar histórico de '+ab+'</button><button class="btn ghost sm" onclick="premCurva(\'lin\')">Linear (1/12)</button><button class="btn ghost sm" onclick="premCurva(\'fases\')">Fases automáticas pelo peso</button></div>'+
+    '<div class="tbl-wrap"><table class="t"><tr><th>Mês</th>'+MESES_C.map(m=>'<th class="c">'+m+'</th>').join('')+'<th class="c">Total</th></tr>'+
+      '<tr><td><b>Peso mensal (%)</b></td>'+P.saz.map((x,i)=>'<td class="c">'+inp('saz.'+i,x,62,0.1,1)+'</td>').join('')+'<td class="c"><b>'+pct(sz,1)+'</b></td></tr>'+
+      '<tr><td>Fase sazonal</td>'+P.fases.map((f,i)=>'<td class="c"><select style="width:112px;'+corF(f)+'" onchange="premSet(\'fases.'+i+'\',this.value)">'+FASES_SAZ.map(x=>'<option'+(x===f?' selected':'')+'>'+x+'</option>').join('')+'</select></td>').join('')+'<td></td></tr>'+
+      '<tr><td>Índice vs média</td>'+P.saz.map(x=>'<td class="c">'+(x*12).toFixed(2).replace('.',',')+'</td>').join('')+'<td></td></tr>'+
+      '<tr><td>Transacional (R$)</td>'+P.saz.map(x=>'<td class="c small">'+brlC(T*x)+'</td>').join('')+'<td class="c"><b>'+brlC(T)+'</b></td></tr>'+
+      '<tr><td>Industrial (R$)</td>'+curvaI.map(x=>'<td class="c small">'+brlC(I*x)+'</td>').join('')+'<td class="c"><b>'+brlC(I)+'</b></td></tr>'+
+      '<tr><td><b>Total (R$)</b></td>'+P.saz.map((x,i)=>'<td class="c small"><b>'+brlC(T*x+I*curvaI[i])+'</b></td>').join('')+'<td class="c"><b>'+brlC(T+I)+'</b></td></tr>'+
+    '</table></div>'+
+    '<div class="small muted">Trimestres: '+[0,1,2,3].map(q=>'Q'+(q+1)+' '+pct(soma(P.saz.slice(q*3,q*3+3)),1)).join(' • ')+' • S1 '+pct(soma(P.saz.slice(0,6)),1)+' • S2 '+pct(soma(P.saz.slice(6)),1)+'</div>'+
+    '<h4 class="mt">Participação por filial <span class="tag '+(Math.abs(sT-1)<0.001&&Math.abs(sI-1)<0.001?'good':'bad')+'">transac. '+pct(sT,1)+' • industrial '+pct(sI,1)+'</span></h4>'+
+    '<div class="row" style="gap:6px;margin-bottom:6px"><button class="btn ghost sm" onclick="premPesos(\'t\')">Transacional pelo CMP de '+ab+'</button><button class="btn ghost sm" onclick="premPesos(\'i\')">Industrial pelas vendas industriais de '+ab+'</button></div>'+
+    '<div class="tbl-wrap"><table class="t"><tr><th>Filial</th><th>Cidade</th><th>Cód. emp.</th><th>Unidade</th><th class="n">Peso transac.</th><th class="n">Peso industrial</th><th class="n">Share CMP '+ab+'</th><th class="n">Realizado CMP '+ab+'</th><th class="n">Meta transac. '+ab+'</th><th class="n">Transac. '+ano+'</th><th class="n">Industrial '+ano+'</th><th class="n">Total '+ano+'</th><th class="n">vs meta '+ab+'</th></tr>'+
+      P.filiais.map((f,i)=>{ const b=B[f.uni]||{nf:0}, mb=metaBase(f.uni), tt=T*f.pt+I*f.pi; return '<tr><td><input style="width:56px" value="'+esc(f.cod)+'" onchange="premSet(\'filiais.'+i+'.cod\',this.value)"></td><td><input style="width:130px" value="'+esc(f.cidade)+'" onchange="premSet(\'filiais.'+i+'.cidade\',this.value)"></td><td><input style="width:60px" value="'+esc(f.emp)+'" onchange="premSet(\'filiais.'+i+'.emp\',this.value)"></td><td>'+esc(f.uni)+'</td><td class="n">'+inp('filiais.'+i+'.pt',f.pt,78,0.1,1)+'</td><td class="n">'+inp('filiais.'+i+'.pi',f.pi,78,0.1,1)+'</td><td class="n">'+pct(b.nf/(soma(Object.values(B),x=>x.nf)||1),1)+'</td><td class="n">'+brl(b.nf)+'</td><td class="n">'+(mb?brl(mb):'—')+'</td><td class="n">'+brl(T*f.pt)+'</td><td class="n">'+brl(I*f.pi)+'</td><td class="n"><b>'+brl(tt)+'</b></td><td class="n">'+(mb?(tt>=mb?'+':'')+pct(tt/mb-1,1):'—')+'</td></tr>'; }).join('')+
+    '</table></div><div class="hint mt">Campos em amarelo são editáveis. Peso transacional padrão = participação no CMP do ano base; peso industrial padrão = participação nas vendas industriais. Clique em <b>Salvar premissas</b> para guardar; os botões de Excel usam o que está na tela. No Planejamento de metas, escolha a sazonalidade "Da gestora" para usar esta curva.</div>';
+}
+function premSet(path,v,pctv){ const P=premEd(); const ks=path.split('.'); let o=P; for(let i=0;i<ks.length-1;i++) o=o[ks[i]]; const k=ks[ks.length-1];
+  o[k]=pctv?(+String(v).replace(',','.')||0)/100:(typeof o[k]==='number'?(+String(v).replace(',','.')||0):v); P.sujo=true; renderPremissas(); }
+function premCurva(t){ const P=premEd(); if(t==='lin'){ P.saz=Array(12).fill(Math.round(1/12*10000)/10000); }
+  else if(t==='hist'){ P.saz=premissasPadrao(P.ano).saz; } if(t!=='hist'||true){ const med=1/12; P.fases=P.saz.map(x=>x<med*0.85?'Baixa':x>med*1.15?'Alto':'Intermediário'); } renderPremissas(); }
+function premPesos(l){ const P=premEd(), d=premissasPadrao(P.ano); P.filiais.forEach(f=>{ const x=d.filiais.find(y=>y.uni===f.uni); if(x){ if(l==='t') f.pt=x.pt; else f.pi=x.pi; } }); renderPremissas(); }
+async function salvarPremissas(){ const P=premEd(); const o=Object.assign({},P); delete o.sujo; o.salvoEm=hojeISO();
+  if(Math.abs(soma(P.saz)-1)>0.0005&&!confirm('A curva sazonal soma '+pct(soma(P.saz),1)+' (deveria ser 100%). Salvar mesmo assim?')) return;
+  loading(true,'Salvando premissas…'); try{ const cfg=await api('salvarConfig',{['PREMISSAS_'+P.ano]:JSON.stringify(o)}); if(cfg) S.boot.config=Object.assign(S.boot.config||{},cfg); S.boot.config['PREMISSAS_'+P.ano]=JSON.stringify(o); P.sujo=false; toast('Premissas de '+P.ano+' salvas ✔'); }catch(e){ erro(e); } loading(false); }
+/** valores mensais por filial e linha a partir das premissas */
+function calcPremissas(P){
+  const T=P.baseT*(1+P.ajT), I=P.baseI*(1+P.ajI), cI=P.indCurva==='lin'?Array(12).fill(1/12):P.saz;
+  return {T,I,cI,fil:P.filiais.map(f=>({...f,t:P.saz.map(x=>T*f.pt*x),i:cI.map(x=>I*f.pi*x)}))};
+}
+async function aplicarPremissas(){
+  const P=premEd(), C=calcPremissas(P), ano=P.ano;
+  if(Math.abs(soma(P.saz)-1)>0.0005) return toast('A curva sazonal precisa somar 100% antes de gravar as metas.',true);
+  const ja=(S.boot.metas||[]).some(m=>+m.Ano===ano&&/Geral|Linha/.test(m.Nivel))||(S.boot.metasFilial||[]).some(r=>+r.Ano===ano);
+  if(!confirm('Gravar as metas de '+ano+' pelas premissas?\n\n• Linha transacional: '+brl(C.T)+'\n• Linha industrial: '+brl(C.I)+'\n• Geral: '+brl(C.T+C.I)+'\n• Metas por filial (trimestres) pelas filiais e pesos'+(ja?'\n\nAs metas Geral, Linha e por filial já existentes de '+ano+' serão substituídas.':''))) return;
+  const lin=[], ger=[];
+  for(let m=0;m<12;m++){ const t=Math.round(soma(C.fil,f=>f.t[m])), i=Math.round(soma(C.fil,f=>f.i[m])); lin.push({Nome:'Transacional',Mes:m+1,Meta_Valor:t},{Nome:'Industrial',Mes:m+1,Meta_Valor:i}); ger.push({Nome:'Geral',Mes:m+1,Meta_Valor:t+i}); }
+  // metas por filial: mesma estrutura de regionais do ano base (ou do ano, se já existir); cada regional soma as unidades dela
+  let est=(S.boot.metasFilial||[]).filter(r=>+r.Ano===ano); if(!est.length) est=(S.boot.metasFilial||[]).filter(r=>+r.Ano===P.anoBase);
+  if(!est.length) est=[].concat(...['Transacional','Industrial'].map(l=>P.filiais.map(f=>({Linha:l,Regional:f.cod,Unidades:f.uni}))));
+  const rows=est.map(r=>{ const U=unidadesDe(r.Unidades), k=r.Linha==='Industrial'?'i':'t', fs=C.fil.filter(f=>U.includes(f.uni)); const o={Linha:r.Linha,Regional:r.Regional,Unidades:r.Unidades}; [1,2,3,4].forEach(q=>{ o['T'+q]=Math.round(soma(fs,f=>soma(f[k].slice((q-1)*3,q*3)))/100)*100; }); return o; });
+  loading(true,'Gravando metas de '+ano+'…');
+  try{ await api('salvarMetas',ano,'Linha',lin); S.boot.metas=await api('salvarMetas',ano,'Geral',ger); S.boot.metasFilial=await api('salvarMetasFilial',ano,rows); S._mapaReg=null; S.mfEdit=null; toast('Metas de '+ano+' gravadas pelas premissas ✔'); renderMetas(); }catch(e){ erro(e); }
+  loading(false);
+}
+
+/* ---------- geração das planilhas (ExcelJS, com fórmulas: o Excel recalcula ao editar as células amarelas) */
+async function carregarExcelJS(){ if(!window.ExcelJS) await carregarScript('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js'); return window.ExcelJS; }
+const XC=(n)=>{ let s=''; n++; while(n>0){ const m=(n-1)%26; s=String.fromCharCode(65+m)+s; n=Math.floor((n-1)/26); } return s; }; // 0 -> A
+const XS={azul:'FF1F3864',azulC:'FFD9E1F2',amar:'FFFFF2CC',verde:'FFE2EFDA',cinza:'FFF2F2F2',branco:'FFFFFFFF',laranja:'FFFFF4D6'};
+const FMT_R='"R$" #,##0;[Red]-"R$" #,##0', FMT_P='0.0%', FMT_N='#,##0';
+function xw(ws){
+  const W={ws,
+    v(a,val,o){ const c=ws.getCell(a); c.value=val; W.st(c,o); return c; },
+    f(a,fm,o){ const c=ws.getCell(a); c.value={formula:fm.replace(/^=/,'')}; W.st(c,o); return c; },
+    st(c,o){ o=o||{}; if(o.fmt) c.numFmt=o.fmt; const font={name:'Calibri',size:o.size||10,bold:!!o.b,italic:!!o.i}; if(o.cor) font.color={argb:o.cor}; c.font=font;
+      if(o.fill) c.fill={type:'pattern',pattern:'solid',fgColor:{argb:o.fill}}; if(o.al) c.alignment={horizontal:o.al,vertical:'middle',wrapText:!!o.wrap};
+      if(o.borda!==false&&(o.fill||o.borda)) c.border={top:{style:'thin',color:{argb:'FFBFBFBF'}},bottom:{style:'thin',color:{argb:'FFBFBFBF'}},left:{style:'thin',color:{argb:'FFBFBFBF'}},right:{style:'thin',color:{argb:'FFBFBFBF'}}}; },
+    titulo(a,t,sub,ate){ W.v(a,t,{b:true,size:14,cor:XS.azul}); if(ate) ws.mergeCells(a+':'+ate+a.replace(/\D/g,'')); if(sub){ const r=+a.replace(/\D/g,'')+1; W.v('A'+r,sub,{i:true,cor:'FF595959'}); } },
+    secao(r,t){ W.v('A'+r,t,{b:true,size:11,cor:XS.azul}); },
+    cab(r,cols,c0){ cols.forEach((t,i)=>W.v(XC((c0||0)+i)+r,t,{b:true,cor:XS.branco,fill:XS.azul,al:'center',wrap:true})); ws.getRow(r).height=30; },
+    larg(ws2){ }
+  };
+  return W;
+}
+function nomeArq(t){ return t.replace(/[\\/:*?"<>|]+/g,'').replace(/\s+/g,'_'); }
+async function baixarWb(wb,nome){ const buf=await wb.xlsx.writeBuffer(); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})); a.download=nome; document.body.appendChild(a); a.click(); a.remove(); }
+function premOk(P){ if(Math.abs(soma(P.saz)-1)>0.0005){ toast('A curva sazonal soma '+pct(soma(P.saz),1)+'; ajuste para 100% antes de gerar.',true); return false; } return true; }
+/** planilha sintética: metas para a diretoria (transacional e industrial por filial e mês) */
+async function gerarXlsxDiretoria(){
+  const P=premEd(); if(!premOk(P)) return; loading(true,'Gerando planilha da diretoria…');
+  try{
+    const EX=await carregarExcelJS(), wb=new EX.Workbook(), emp=(S.boot.config||{}).EMPRESA||'Vinilsul', ano=P.ano, n=P.filiais.length;
+    const folha=(nome,tit,meta,curva,pesos,linear)=>{
+      const ws=wb.addWorksheet(nome,{views:[{showGridLines:false}]}), W=xw(ws), L0=10, LT=L0+n;
+      ws.getColumn(1).width=26; ws.getColumn(2).width=16; ws.getColumn(3).width=10; for(let c=4;c<=16;c++) ws.getColumn(c).width=13;
+      W.titulo('A1',emp.toUpperCase()+'  |  METAS '+ano+' — '+tit); W.v('A2','Proposta por filial e mês  |  Para: '+(P.para||'Diretoria')+(P.de?'  |  De: '+P.de:''),{i:true,cor:'FF595959'});
+      W.v('A4','META ANUAL '+ano+' (EDITÁVEL)',{b:true,cor:XS.azul}); W.v('E4','MÉDIA MENSAL',{b:true,cor:XS.azul}); W.f('I4','="1º SEMESTRE ("&TEXT(IF(P'+LT+'=0,0,I5/P'+LT+'),"0,0%")&")"',{b:true,cor:XS.azul}); W.f('M4','="2º SEMESTRE ("&TEXT(IF(P'+LT+'=0,0,M5/P'+LT+'),"0,0%")&")"',{b:true,cor:XS.azul});
+      W.v('A5',Math.round(meta),{fmt:FMT_R,b:true,size:13,fill:XS.amar}); W.f('E5','=A5/12',{fmt:FMT_R,b:true,size:13}); W.f('I5','=SUM(D'+LT+':I'+LT+')',{fmt:FMT_R,b:true,size:13}); W.f('M5','=SUM(J'+LT+':O'+LT+')',{fmt:FMT_R,b:true,size:13});
+      W.secao(7,'1. Metas mensais por filial (Jan–Dez/'+ano+' — R$)');
+      W.cab(8,['Filial','Unidade','% Filial'].concat(MESES_C,['Total anual']));
+      W.v('A9',linear?'Peso mensal (curva linear)':'Peso mensal (sazonalidade)',{b:true,fill:XS.azulC}); W.f('C9','=SUM(D9:O9)',{fmt:FMT_P,fill:XS.azulC,al:'center'});
+      curva.forEach((x,m)=>{ if(linear) W.f(XC(3+m)+'9','=1/12',{fmt:FMT_P,fill:XS.amar,al:'center',cor:'FF1F4E99'}); else W.v(XC(3+m)+'9',x,{fmt:FMT_P,fill:XS.amar,al:'center',cor:'FF1F4E99'}); }); W.f('P9','=SUM(D9:O9)',{fmt:FMT_P,fill:XS.azulC,al:'center'});
+      P.filiais.forEach((f,i)=>{ const r=L0+i; W.v('A'+r,f.cod,{b:true,borda:true}); W.v('B'+r,f.cidade,{borda:true}); W.v('C'+r,pesos[i],{fmt:FMT_P,fill:XS.amar,al:'center'});
+        for(let m=0;m<12;m++){ const c=XC(3+m); W.f(c+r,'=$A$5*$C'+r+'*'+c+'$9',{fmt:FMT_R,borda:true}); } W.f('P'+r,'=SUM(D'+r+':O'+r+')',{fmt:FMT_R,b:true,borda:true}); });
+      W.v('A'+LT,'Total geral',{b:true,fill:XS.azulC}); W.v('B'+LT,'',{fill:XS.azulC}); W.f('C'+LT,'=SUM(C'+L0+':C'+(LT-1)+')',{fmt:FMT_P,b:true,fill:XS.azulC,al:'center'});
+      for(let m=0;m<13;m++){ const c=XC(3+m); W.f(c+LT,'=SUM('+c+L0+':'+c+(LT-1)+')',{fmt:FMT_R,b:true,fill:XS.azulC}); }
+      if(!linear){ W.v('A'+(LT+1),'Fase sazonal',{i:true}); P.fases.forEach((fz,m)=>W.v(XC(3+m)+(LT+1),fz,{al:'center',fill:fz==='Alto'?XS.verde:fz==='Baixa'?XS.laranja:XS.cinza,cor:fz==='Alto'?'FF1E7E34':fz==='Baixa'?'FFB26A00':'FF404040'})); }
+      const R2=LT+3; W.secao(R2,'2. Resumo trimestral por filial (R$)'); W.cab(R2+1,['Filial','Unidade','% Filial','Q1 (Jan–Mar)','Q2 (Abr–Jun)','Q3 (Jul–Set)','Q4 (Out–Dez)','1º Sem','2º Sem','Total anual']);
+      for(let i=0;i<=n;i++){ const r=R2+2+i, src=L0+i, tot=i===n, o={fmt:FMT_R,borda:true,b:tot,fill:tot?XS.azulC:undefined};
+        W.f('A'+r,'=A'+src,{b:true,borda:true,fill:tot?XS.azulC:undefined}); W.f('B'+r,tot?'=""':'=B'+src,{borda:true,fill:tot?XS.azulC:undefined}); W.f('C'+r,'=C'+src,{fmt:FMT_P,borda:true,al:'center',fill:tot?XS.azulC:undefined});
+        W.f('D'+r,'=SUM(D'+src+':F'+src+')',o); W.f('E'+r,'=SUM(G'+src+':I'+src+')',o); W.f('F'+r,'=SUM(J'+src+':L'+src+')',o); W.f('G'+r,'=SUM(M'+src+':O'+src+')',o); W.f('H'+r,'=D'+r+'+E'+r,o); W.f('I'+r,'=F'+r+'+G'+r,o); W.f('J'+r,'=H'+r+'+I'+r,o); }
+      const RT=R2+2+n; W.v('A'+(RT+1),'% do total anual',{i:true}); ['D','E','F','G','H','I','J'].forEach(c=>W.f(c+(RT+1),'=IF($J$'+RT+'=0,0,'+c+RT+'/$J$'+RT+')',{fmt:FMT_P,al:'center'}));
+      W.v('A'+(RT+3),linear?'Critério: participação por filial conforme premissas da gestora; curva linear (1/12 ao mês) pelo ciclo longo de venda. Células em amarelo são editáveis.':'Critério: participação por filial conforme premissas da gestora (padrão: faturamento realizado de '+P.anoBase+'). Sazonalidade mês a mês definida pela gestora. Células em amarelo são editáveis.',{i:true,cor:'FF595959'});
+      ws.views=[{state:'frozen',ySplit:8,showGridLines:false}];
+      return {ws,LT,R2,RT};
+    };
+    const C=calcPremissas(P);
+    const t=folha('Metas Transacionais '+ano,'EQUIPAMENTOS TRANSACIONAIS',C.T,P.saz,P.filiais.map(f=>f.pt),false);
+    const ind=folha('Metas Industriais '+ano,'EQUIPAMENTOS INDUSTRIAIS',C.I,P.indCurva==='lin'?Array(12).fill(1/12):P.saz,P.filiais.map(f=>f.pi),P.indCurva==='lin');
+    // consolidado na aba industrial
+    const W=xw(ind.ws), r0=ind.R2, qs=['Q1 (Jan–Mar)','Q2 (Abr–Jun)','Q3 (Jul–Set)','Q4 (Out–Dez)'], tn="'Metas Transacionais "+ano+"'";
+    W.v('L'+r0,'3. Consolidado '+ano+' (Trans. + Ind.)',{b:true,size:11,cor:XS.azul}); W.cab(r0+1,['Período','Transacional','Industrial','Total geral','% ano'],11);
+    qs.forEach((q,k)=>{ const r=r0+2+k, col='DEFG'[k]; W.v('L'+r,q,{borda:true,b:true}); W.f('M'+r,'='+tn+'!'+col+t.RT,{fmt:FMT_R,borda:true}); W.f('N'+r,'='+col+ind.RT,{fmt:FMT_R,borda:true}); W.f('O'+r,'=M'+r+'+N'+r,{fmt:FMT_R,borda:true,b:true}); W.f('P'+r,'=IF($O$'+(r0+6)+'=0,0,O'+r+'/$O$'+(r0+6)+')',{fmt:FMT_P,borda:true,al:'center'}); });
+    const rt=r0+6; W.v('L'+rt,'Total anual',{b:true,fill:XS.azulC}); ['M','N','O','P'].forEach(c=>W.f(c+rt,'=SUM('+c+(r0+2)+':'+c+(r0+5)+')',{fmt:c==='P'?FMT_P:FMT_R,b:true,fill:XS.azulC}));
+    W.v('L'+(rt+1),'% mix',{i:true}); W.f('M'+(rt+1),'=IF(O'+rt+'=0,0,M'+rt+'/O'+rt+')',{fmt:FMT_P}); W.f('N'+(rt+1),'=IF(O'+rt+'=0,0,N'+rt+'/O'+rt+')',{fmt:FMT_P}); W.f('O'+(rt+1),'=IF(O'+rt+'=0,0,O'+rt+'/O'+rt+')',{fmt:FMT_P});
+    await baixarWb(wb,nomeArq('Metas_'+ano+'_'+emp+'_Diretoria')+'.xlsx'); toast('Planilha da diretoria gerada ✔');
+  }catch(e){ erro(e); } loading(false);
+}
+/** planilha completa: premissas, matrizes por mês e filial, cenários, base real do ano base, referências e base vertical para BI */
+async function gerarXlsxEstimativa(){
+  const P=premEd(); if(!premOk(P)) return; loading(true,'Gerando planilha da estimativa…');
+  try{
+    const EX=await carregarExcelJS(), wb=new EX.Workbook(), emp=(S.boot.config||{}).EMPRESA||'Vinilsul', ano=P.ano, ab=P.anoBase, n=P.filiais.length, B=baseCmpUnidades(ab);
+    // abas criadas já na ordem do modelo da gestora (as fórmulas se referem umas às outras pelo nome)
+    ['Premissas e Resumo','Transacional Mês x Filial','Industrial Mês x Filial','Total Geral Mês x Filial','Base Real '+ab+' (CMP)','Metas '+ab+' e Referências','Base BI Vertical'].forEach(nm=>wb.addWorksheet(nm,{views:[{showGridLines:false}]}));
+    const PR="'Premissas e Resumo'", nTR="'Transacional Mês x Filial'", nIN="'Industrial Mês x Filial'", nBR="'Base Real "+ab+" (CMP)'", nMR="'Metas "+ab+" e Referências'";
+    const mf=(S.boot.metasFilial||[]).filter(r=>+r.Ano===ab);
+    const metaBaseU=u=>soma(mf.filter(r=>r.Linha==='Transacional'&&unidadesDe(r.Unidades).includes(u)),r=>(+r.T1||0)+(+r.T2||0)+(+r.T3||0)+(+r.T4||0));
+    // ---------- aba Base Real (CMP)
+    const wsB=wb.getWorksheet('Base Real '+ab+' (CMP)'), WB=xw(wsB); wsB.getColumn(1).width=10; wsB.getColumn(2).width=26; for(let c=3;c<=22;c++) wsB.getColumn(c).width=12;
+    const totNF=soma(Object.values(B),x=>x.nf);
+    WB.titulo('A1',emp.toUpperCase()+'  |  REALIZADO '+ab+' POR FILIAL E MÊS (RELATÓRIO CMP — EQUIPAMENTOS)','Base histórica real usada para o rateio proporcional das filiais em '+ano+'. Total: '+brl(totNF)+'. Dados até '+dtbr(S.corte)+'.');
+    WB.secao(4,'1. Receita faturada '+ab+' por filial × mês (R$)'); WB.cab(5,['Filial','Unidade / ERP'].concat(MESES_C,['Q1','Q2','Q3','Q4','Total '+ab,'Run-rate 12M','Share (%)','Unid.','Meta transac. '+ab]));
+    const rB0=6; P.filiais.forEach((f,i)=>{ const r=rB0+i, b=B[f.uni]||{m:Array(12).fill(0),q:Array(12).fill(0)}; WB.v('A'+r,f.cod,{b:true,borda:true}); WB.v('B'+r,f.cidade+' ('+f.uni+')',{borda:true});
+      b.m.forEach((x,m)=>WB.v(XC(2+m)+r,Math.round(x*100)/100,{fmt:FMT_R,borda:true})); [0,1,2,3].forEach(q=>WB.f(XC(14+q)+r,'=SUM('+XC(2+q*3)+r+':'+XC(4+q*3)+r+')',{fmt:FMT_R,borda:true}));
+      WB.f('S'+r,'=SUM(C'+r+':N'+r+')',{fmt:FMT_R,b:true,borda:true}); const mesesComDado=Math.max(1,Math.min(12,(+String(S.corte).slice(0,4)===ab)?+String(S.corte).slice(5,7)-(String(S.corte).slice(8,10)<'25'?1:0):12));
+      WB.f('T'+r,'=S'+r+'/'+mesesComDado+'*12',{fmt:FMT_R,borda:true}); WB.f('U'+r,'=IF($S$'+(rB0+n)+'=0,0,S'+r+'/$S$'+(rB0+n)+')',{fmt:FMT_P,borda:true,al:'center'}); WB.v('V'+r,soma(b.q),{fmt:FMT_N,borda:true}); WB.v('W'+r,metaBaseU(f.uni),{fmt:FMT_R,borda:true}); });
+    const rBT=rB0+n; WB.v('A'+rBT,'Total geral',{b:true,fill:XS.azulC}); WB.v('B'+rBT,'',{fill:XS.azulC}); for(let c=2;c<=22;c++){ const L=XC(c); WB.f(L+rBT,'=SUM('+L+rB0+':'+L+(rBT-1)+')',{fmt:c===20?FMT_P:(c===21?FMT_N:FMT_R),b:true,fill:XS.azulC}); }
+    WB.v('A'+(rBT+1),'* Run-rate 12M = total ÷ meses com dado × 12.',{i:true,cor:'FF595959'});
+    const rU=rBT+3; WB.secao(rU,'2. Unidades faturadas '+ab+' por filial × mês (equipamentos)'); WB.cab(rU+1,['Filial','Unidade / ERP'].concat(MESES_C,['Total unid.','Share (%)']));
+    P.filiais.forEach((f,i)=>{ const r=rU+2+i, b=B[f.uni]||{q:Array(12).fill(0)}; WB.v('A'+r,f.cod,{b:true,borda:true}); WB.v('B'+r,f.cidade+' ('+f.uni+')',{borda:true}); b.q.forEach((x,m)=>WB.v(XC(2+m)+r,x,{fmt:FMT_N,borda:true,al:'center'})); WB.f('O'+r,'=SUM(C'+r+':N'+r+')',{fmt:FMT_N,b:true,borda:true,al:'center'}); WB.f('P'+r,'=IF($O$'+(rU+2+n)+'=0,0,O'+r+'/$O$'+(rU+2+n)+')',{fmt:FMT_P,borda:true,al:'center'}); });
+    const rUT=rU+2+n; WB.v('A'+rUT,'Total unidades',{b:true,fill:XS.azulC}); WB.v('B'+rUT,'',{fill:XS.azulC}); for(let c=2;c<=15;c++){ const L=XC(c); WB.f(L+rUT,'=SUM('+L+(rU+2)+':'+L+(rUT-1)+')',{fmt:c===15?FMT_P:FMT_N,b:true,fill:XS.azulC,al:'center'}); }
+    const big=S.vendas.filter(v=>v.y===ab&&v.cat==='Equipamento'&&v.fonte==='NF'&&(v.v/(v.q||1))>=250000).sort((a,b)=>a.d.localeCompare(b.d));
+    const rG=rUT+3; WB.secao(rG,'3. Detalhe big-ticket em '+ab+' (equipamentos a partir de R$ 250 mil por unidade) — impacto na sazonalidade'); WB.cab(rG+1,['Data NF','Filial','Unidade','Produto','Qtd','Valor (R$)','Linha']);
+    big.forEach((v,i)=>{ const r=rG+2+i, f=P.filiais.find(x=>x.uni===v.uni)||{}; WB.v('A'+r,dtbr(v.d),{borda:true}); WB.v('B'+r,f.cod||'',{borda:true}); WB.v('C'+r,v.uni,{borda:true}); WB.v('D'+r,v.prod,{borda:true}); WB.v('E'+r,v.q||1,{borda:true,al:'center'}); WB.v('F'+r,Math.round(v.v*100)/100,{fmt:FMT_R,borda:true}); WB.v('G'+r,v.lin,{borda:true}); });
+    if(big.length){ const r=rG+2+big.length; WB.v('A'+r,'Total big-ticket ('+big.length+')',{b:true,fill:XS.azulC}); WB.f('F'+r,'=SUM(F'+(rG+2)+':F'+(r-1)+')',{fmt:FMT_R,b:true,fill:XS.azulC}); } wsB.getColumn(4).width=40;
+    // ---------- aba Metas do ano base e referências
+    const wsM=wb.getWorksheet('Metas '+ab+' e Referências'), WM=xw(wsM); wsM.getColumn(1).width=22; for(let c=2;c<=16;c++) wsM.getColumn(c).width=13;
+    WM.titulo('A1',emp.toUpperCase()+'  |  REFERÊNCIAS OFICIAIS: METAS '+ab,'Metas por filial (regional) e trimestre cadastradas no painel e metas mensais por linha, para auditoria e comparação.');
+    let r=4; const mfL=['Transacional','Industrial'].map(l=>[l,mf.filter(x=>x.Linha===l)]).filter(x=>x[1].length); const linhaTot={};
+    mfL.forEach(([l,rows])=>{ WM.secao(r,'Metas oficiais '+ab+' — '+l+' (regional × trimestre)'); WM.cab(r+1,['Regional','Unidades','1º trimestre','2º trimestre','3º trimestre','4º trimestre','Total anual','% do total']); const r0=r+2;
+      rows.forEach((x,i)=>{ const rr=r0+i; WM.v('A'+rr,x.Regional,{b:true,borda:true}); WM.v('B'+rr,x.Unidades,{borda:true}); [1,2,3,4].forEach(q=>WM.v(XC(1+q)+rr,+x['T'+q]||0,{fmt:FMT_R,borda:true})); WM.f('G'+rr,'=SUM(C'+rr+':F'+rr+')',{fmt:FMT_R,b:true,borda:true}); WM.f('H'+rr,'=IF($G$'+(r0+rows.length)+'=0,0,G'+rr+'/$G$'+(r0+rows.length)+')',{fmt:FMT_P,borda:true,al:'center'}); });
+      const rt=r0+rows.length; WM.v('A'+rt,'Total '+l,{b:true,fill:XS.azulC}); WM.v('B'+rt,'',{fill:XS.azulC}); ['C','D','E','F','G'].forEach(c=>WM.f(c+rt,'=SUM('+c+r0+':'+c+(rt-1)+')',{fmt:FMT_R,b:true,fill:XS.azulC})); linhaTot[l]=rt; r=rt+3; });
+    const rMT=r; WM.secao(r,'Total metas por filial '+ab+' (transacional + industrial) por trimestre'); WM.cab(r+1,['','','1º trimestre','2º trimestre','3º trimestre','4º trimestre','Total anual']); WM.v('A'+(r+2),'Total geral',{b:true,fill:XS.azulC});
+    ['C','D','E','F','G'].forEach(c=>WM.f(c+(r+2),'='+(Object.values(linhaTot).map(t=>c+t).join('+')||'0'),{fmt:FMT_R,b:true,fill:XS.azulC})); const rMetaTot=r+2; r+=5;
+    const ml=(S.boot.metas||[]).filter(m=>+m.Ano===ab&&m.Nivel==='Linha');
+    if(ml.length){ WM.secao(r,'Metas mensais por linha '+ab+' (R$)'); WM.cab(r+1,['Linha'].concat(MESES_C,['Total'])); ['Transacional','Industrial'].forEach((l,i)=>{ const rr=r+2+i; WM.v('A'+rr,l,{b:true,borda:true}); for(let m=0;m<12;m++) WM.v(XC(1+m)+rr,soma(ml.filter(x=>x.Nome===l&&+x.Mes===m+1),x=>+x.Meta_Valor||0),{fmt:FMT_R,borda:true}); WM.f('N'+rr,'=SUM(B'+rr+':M'+rr+')',{fmt:FMT_R,b:true,borda:true}); }); r+=5; }
+    // ---------- aba Premissas e Resumo
+    const wsP=wb.getWorksheet('Premissas e Resumo'), W=xw(wsP); wsP.getColumn(1).width=34; wsP.getColumn(2).width=16; for(let c=2;c<=14;c++) wsP.getColumn(c+1).width=14; wsP.getColumn(5).width=22;
+    W.titulo('A1',emp.toUpperCase()+'  |  PAINEL DE PREMISSAS E RESUMO EXECUTIVO — ESTIMATIVA '+ano+' POR MÊS E FILIAL','Modelo dinâmico para apresentação à diretoria. Células em amarelo claro são editáveis e recalculam todas as abas. Gerado pelo painel em '+dtbr(hojeISO())+'.');
+    W.secao(4,'1. Premissas globais (base anual e ajustes)'); W.v('G4','Resumo rápido dos cenários '+ano+' (anual)',{b:true,size:11,cor:XS.azul});
+    W.cab(5,['Parâmetro','','Valor','Unid.','Origem / observação']); W.cab(5,['Cenário','','','Transacional','Industrial','Total anual','vs. meta '+ab,'Peso Q3'],6);
+    const prm=[['Base anual transacional',P.baseT,'R$','Editável',true],['Base anual industrial',P.baseI,'R$','Editável',true],['Total geral base (trans. + ind.)','=C6+C7','R$','Calculado',false],['Ajuste / crescimento transacional',P.ajT,'%','Editável',true],['Ajuste / crescimento industrial',P.ajI,'%','Editável',true],[P.rotAlt+' — valor retirado',P.ajAlt,'R$','Editável (cenário alternativo)',true]];
+    prm.forEach((x,i)=>{ const rr=6+i; W.v('A'+rr,x[0],{b:true,borda:true}); wsP.mergeCells('A'+rr+':B'+rr); const o={fmt:x[2]==='%'?FMT_P:FMT_R,fill:x[4]?XS.amar:XS.cinza,b:true}; if(typeof x[1]==='string') W.f('C'+rr,x[1],o); else W.v('C'+rr,x[1],o); W.v('D'+rr,x[2],{borda:true,al:'center'}); W.v('E'+rr,x[3],{borda:true,i:true}); });
+    const rS=15, rF=16, rIx=17, rLin=18, rChk=19, mc=m=>XC(2+m); // curva em C..N
+    const metaRefTot=nMR+'!G'+rMetaTot;
+    const cen=[['C1: Sazonal puro (base)','=C6*(1+C9)','=C7*(1+C10)','SUM(I'+rS+':K'+rS+')'],['C2: Híbrido (ind. linear)','=C6*(1+C9)','=C7*(1+C10)','(J7*SUM(I'+rS+':K'+rS+')+K7*0.25)/L7'],['C1 ajustado: '+P.rotAlt,'=C6*(1+C9)-C11','=C7*(1+C10)','SUM(I'+rS+':K'+rS+')'],['Conservador (-10% s/ C1)','=J6*0.9','=K6*0.9','SUM(I'+rS+':K'+rS+')'],['Otimista (+10% s/ C1)','=J6*1.1','=K6*1.1','SUM(I'+rS+':K'+rS+')']];
+    cen.forEach((c,i)=>{ const rr=6+i; W.v('G'+rr,c[0],{b:true,borda:true}); wsP.mergeCells('G'+rr+':I'+rr); W.f('J'+rr,c[1],{fmt:FMT_R,borda:true}); W.f('K'+rr,c[2],{fmt:FMT_R,borda:true}); W.f('L'+rr,'=J'+rr+'+K'+rr,{fmt:FMT_R,b:true,borda:true}); W.f('M'+rr,'=IF('+metaRefTot+'=0,0,L'+rr+'/'+metaRefTot+'-1)',{fmt:FMT_P,borda:true,al:'center'}); W.f('N'+rr,'=IF(L'+rr+'=0,0,'+c[3]+')',{fmt:FMT_P,borda:true,al:'center'}); });
+    W.v('G11','Meta oficial '+ab+' (referência)',{b:true,borda:true,fill:XS.cinza}); wsP.mergeCells('G11:I11'); W.f('L11','='+metaRefTot,{fmt:FMT_R,b:true,borda:true,fill:XS.cinza});
+    W.secao(13,'2. Curva sazonal mensal '+ano+' (editável em amarelo — soma obrigatória = 100,0%)'); W.cab(14,['Indicador / mês',''].concat(MESES_C)); wsP.mergeCells('A14:B14');
+    W.v('A'+rS,'Peso sazonal C1 (%)',{b:true,borda:true}); W.v('A'+rF,'Fase sazonal declarada',{borda:true}); W.v('A'+rIx,'Índice vs. média (8,33%)',{borda:true}); W.v('A'+rLin,'Peso linear C2 — ind. (%)',{borda:true}); W.v('A'+rChk,'Conferência soma sazonal:',{b:true});
+    P.saz.forEach((x,m)=>{ const c=mc(m); W.v(c+rS,x,{fmt:FMT_P,fill:XS.amar,al:'center',cor:'FF1F4E99',b:true}); const fz=P.fases[m]; W.v(c+rF,fz,{al:'center',fill:fz==='Alto'?XS.verde:fz==='Baixa'?XS.laranja:XS.cinza,cor:fz==='Alto'?'FF1E7E34':fz==='Baixa'?'FFB26A00':'FF404040'}); W.f(c+rIx,'='+c+rS+'/(1/12)',{fmt:'0.00',al:'center',borda:true}); W.f(c+rLin,'=1/12',{fmt:FMT_P,al:'center',borda:true}); });
+    W.f('C'+rChk,'=SUM(C'+rS+':N'+rS+')',{fmt:FMT_P,b:true}); W.f('D'+rChk,'=IF(ABS(C'+rChk+'-1)<0.0001,"OK","AJUSTAR")',{b:true,cor:'FF1E7E34'});
+    W.f('E'+rChk,'="Q1 = "&TEXT(SUM(C'+rS+':E'+rS+'),"0,0%")&"  |  Q2 = "&TEXT(SUM(F'+rS+':H'+rS+'),"0,0%")&"  |  Q3 = "&TEXT(SUM(I'+rS+':K'+rS+'),"0,0%")&"  |  Q4 = "&TEXT(SUM(L'+rS+':N'+rS+'),"0,0%")&"  |  S1 = "&TEXT(SUM(C'+rS+':H'+rS+'),"0,0%")&"  |  S2 = "&TEXT(SUM(I'+rS+':N'+rS+'),"0,0%")',{i:true});
+    const rF0=23, rFT=rF0+n; W.secao(21,'3. Participação por filial — rateio '+ano+' (células amarelas editáveis; soma = 100,0%)');
+    W.cab(22,['Filial','Unidade / cidade','Cód. emp.','ERP','Peso transac. '+ano,'Peso industrial '+ano,'Ref. share CMP '+ab,'Real. CMP '+ab,'Meta transac. '+ab,'Peso meta '+ab,'Transac. '+ano+' (R$)','Industrial '+ano+' (R$)','Total '+ano+' (R$)','vs. meta '+ab]);
+    P.filiais.forEach((f,i)=>{ const rr=rF0+i, rb=rB0+i; W.v('A'+rr,f.cod,{b:true,borda:true}); W.v('B'+rr,f.cidade,{borda:true}); W.v('C'+rr,f.emp,{borda:true,al:'center'}); W.v('D'+rr,f.uni,{borda:true});
+      W.v('E'+rr,f.pt,{fmt:FMT_P,fill:XS.amar,al:'center'}); W.v('F'+rr,f.pi,{fmt:FMT_P,fill:XS.amar,al:'center'}); W.f('G'+rr,'='+nBR+'!U'+rb,{fmt:FMT_P,borda:true,al:'center'}); W.f('H'+rr,'='+nBR+'!S'+rb,{fmt:FMT_R,borda:true}); W.f('I'+rr,'='+nBR+'!W'+rb,{fmt:FMT_R,borda:true});
+      W.f('J'+rr,'=IF($I$'+rFT+'=0,0,I'+rr+'/$I$'+rFT+')',{fmt:FMT_P,borda:true,al:'center'}); W.f('K'+rr,'=$C$6*(1+$C$9)*E'+rr,{fmt:FMT_R,borda:true}); W.f('L'+rr,'=$C$7*(1+$C$10)*F'+rr,{fmt:FMT_R,borda:true}); W.f('M'+rr,'=K'+rr+'+L'+rr,{fmt:FMT_R,b:true,borda:true}); W.f('N'+rr,'=IF(I'+rr+'=0,0,M'+rr+'/I'+rr+'-1)',{fmt:FMT_P,borda:true,al:'center'}); });
+    W.v('A'+rFT,'Total geral / conferência (100%)',{b:true,fill:XS.azulC}); ['B','C','D'].forEach(c=>W.v(c+rFT,'',{fill:XS.azulC})); ['E','F','G','J'].forEach(c=>W.f(c+rFT,'=SUM('+c+rF0+':'+c+(rFT-1)+')',{fmt:FMT_P,b:true,fill:XS.azulC,al:'center'})); ['H','I','K','L','M'].forEach(c=>W.f(c+rFT,'=SUM('+c+rF0+':'+c+(rFT-1)+')',{fmt:FMT_R,b:true,fill:XS.azulC})); W.f('N'+rFT,'=IF(I'+rFT+'=0,0,M'+rFT+'/I'+rFT+'-1)',{fmt:FMT_P,b:true,fill:XS.azulC,al:'center'});
+    W.v('A'+(rFT+1),'* Peso industrial editável conforme o funil industrial e o fechado de '+ab+'.',{i:true,cor:'FF595959'});
+    const rQ=rFT+3; W.secao(rQ,'4. Resumo executivo trimestral — comparativo para a diretoria (R$)'); W.cab(rQ+1,['Período','Peso C1','Transacional C1','Ind. sazonal C1','Total C1 sazonal','Ind. linear C2','Total C2 híbrido','Peso C2','Meta '+ab+' oficial','Peso M'+String(ab).slice(2),'C1 ajustado','Dif. C1 vs. M'+String(ab).slice(2),'Var. C1 vs. M'+String(ab).slice(2)]);
+    const trim=[['1º trim (Jan–Mar)','C','E','C'],['2º trim (Abr–Jun)','F','H','D'],['3º trim (Jul–Set)','I','K','E'],['4º trim (Out–Dez)','L','N','F']], rQT=rQ+8;
+    trim.forEach((t,k)=>{ const rr=rQ+2+k, o={fmt:FMT_R,borda:true}; W.v('A'+rr,t[0],{b:true,borda:true}); W.f('B'+rr,'=SUM('+t[1]+rS+':'+t[2]+rS+')',{fmt:FMT_P,borda:true,al:'center'}); W.f('C'+rr,'=$C$6*(1+$C$9)*B'+rr,o); W.f('D'+rr,'=$C$7*(1+$C$10)*B'+rr,o); W.f('E'+rr,'=C'+rr+'+D'+rr,{...o,b:true}); W.f('F'+rr,'=$C$7*(1+$C$10)/4',o); W.f('G'+rr,'=C'+rr+'+F'+rr,{...o,b:true}); W.f('H'+rr,'=IF($G$'+rQT+'=0,0,G'+rr+'/$G$'+rQT+')',{fmt:FMT_P,borda:true,al:'center'});
+      W.f('I'+rr,'='+nMR+'!'+t[3]+rMetaTot,o); W.f('J'+rr,'=IF($I$'+rQT+'=0,0,I'+rr+'/$I$'+rQT+')',{fmt:FMT_P,borda:true,al:'center'}); W.f('K'+rr,'=($C$6*(1+$C$9)-$C$11+$C$7*(1+$C$10))*B'+rr,o); W.f('L'+rr,'=E'+rr+'-I'+rr,o); W.f('M'+rr,'=IF(I'+rr+'=0,0,E'+rr+'/I'+rr+'-1)',{fmt:FMT_P,borda:true,al:'center'}); });
+    [['1º semestre (S1)',2,3],['2º semestre (S2)',4,5]].forEach(([t,a,b],k)=>{ const rr=rQ+6+k; W.v('A'+rr,t,{b:true,fill:XS.cinza}); ['B','C','D','E','F','G','H','I','J','K','L'].forEach(c=>W.f(c+rr,'='+c+(rQ+a)+'+'+c+(rQ+b),{fmt:/[BHJ]/.test(c)?FMT_P:FMT_R,fill:XS.cinza})); W.f('M'+rr,'=IF(I'+rr+'=0,0,E'+rr+'/I'+rr+'-1)',{fmt:FMT_P,fill:XS.cinza}); });
+    W.v('A'+rQT,'Total anual (12M)',{b:true,fill:XS.azulC}); ['B','C','D','E','F','G','H','I','J','K','L'].forEach(c=>W.f(c+rQT,'=SUM('+c+(rQ+2)+':'+c+(rQ+5)+')',{fmt:/[BHJ]/.test(c)?FMT_P:FMT_R,b:true,fill:XS.azulC})); W.f('M'+rQT,'=IF(I'+rQT+'=0,0,E'+rQT+'/I'+rQT+'-1)',{fmt:FMT_P,b:true,fill:XS.azulC});
+    const rM=rQT+2; W.secao(rM,'5. Síntese mensal total — base dos gráficos (C1 sazonal vs. C2 híbrido — R$)'); W.cab(rM+1,['Linha / mês',''].concat(MESES_C)); wsP.mergeCells('A'+(rM+1)+':B'+(rM+1));
+    [['Transacional (C1)',c=>'=$C$6*(1+$C$9)*'+c+rS],['Industrial saz. (C1)',c=>'=$C$7*(1+$C$10)*'+c+rS],['Total C1 sazonal',c=>'='+c+(rM+2)+'+'+c+(rM+3)],['Total C2 híbrido',c=>'='+c+(rM+2)+'+($C$7*(1+$C$10)*'+c+rLin+')']].forEach(([t,fn],k)=>{ const rr=rM+2+k; W.v('A'+rr,t,{b:k>=2,borda:true}); for(let m=0;m<12;m++) W.f(mc(m)+rr,fn(mc(m)),{fmt:FMT_R,borda:true,b:k>=2}); });
+    wsP.views=[{showGridLines:false}];
+    // ---------- matrizes por filial × mês
+    const pTot=PR+'!$C$6*(1+'+PR+'!$C$9)', pInd=PR+'!$C$7*(1+'+PR+'!$C$10)';
+    const matriz=(ws,W,r0,rotulo,fmFil,fmCel,metaCol)=>{ W.cab(r0,['Filial','Unidade / cidade','% filial'].concat(MESES_C,['Total anual'],metaCol?['Meta '+ab,'vs. meta '+ab]:[]));
+      P.filiais.forEach((f,i)=>{ const rr=r0+1+i; W.v('A'+rr,f.cod,{b:true,borda:true}); W.v('B'+rr,f.cidade+' ('+f.uni+')',{borda:true}); W.f('C'+rr,fmFil(i),{fmt:FMT_P,borda:true,al:'center'});
+        for(let m=0;m<12;m++) W.f(XC(3+m)+rr,fmCel(i,m,rr),{fmt:FMT_R,borda:true}); W.f('P'+rr,'=SUM(D'+rr+':O'+rr+')',{fmt:FMT_R,b:true,borda:true}); if(metaCol){ W.f('Q'+rr,'='+PR+'!I'+(rF0+i),{fmt:FMT_R,borda:true}); W.f('R'+rr,'=IF(Q'+rr+'=0,0,P'+rr+'/Q'+rr+'-1)',{fmt:FMT_P,borda:true,al:'center'}); } });
+      const rt=r0+1+n; W.v('A'+rt,'Total geral',{b:true,fill:XS.azulC}); W.v('B'+rt,'',{fill:XS.azulC}); for(let c=2;c<=(metaCol?16:15);c++){ const L=XC(c); W.f(L+rt,'=SUM('+L+(r0+1)+':'+L+(rt-1)+')',{fmt:c===2?FMT_P:FMT_R,b:true,fill:XS.azulC}); } if(metaCol) W.f('R'+rt,'=IF(Q'+rt+'=0,0,P'+rt+'/Q'+rt+'-1)',{fmt:FMT_P,b:true,fill:XS.azulC,al:'center'});
+      W.v('A'+(rt+1),'% do total anual (peso mensal)',{i:true}); for(let m=0;m<=12;m++){ const L=XC(3+m); W.f(L+(rt+1),'=IF($P$'+rt+'=0,0,'+L+rt+'/$P$'+rt+')',{fmt:FMT_P,al:'center'}); } return rt; };
+    const fmtWs=ws=>{ ws.getColumn(1).width=10; ws.getColumn(2).width=28; ws.getColumn(3).width=9; for(let c=4;c<=18;c++) ws.getColumn(c).width=13; };
+    // transacional
+    const wsT=wb.getWorksheet('Transacional Mês x Filial'), WT=xw(wsT); fmtWs(wsT);
+    WT.titulo('A1',emp.toUpperCase()+'  |  ESTIMATIVA '+ano+' — TRANSACIONAL POR MÊS E POR FILIAL (CURVA SAZONAL)','Base anual transacional distribuída pela participação das filiais × curva sazonal declarada (aba Premissas e Resumo).'); WT.secao(4,'1. Transacional '+ano+' por filial × mês (R$)');
+    const rtT=matriz(wsT,WT,5,'T',i=>'='+PR+'!E'+(rF0+i),(i,m,rr)=>'=('+pTot+')*$C'+rr+'*'+PR+'!'+mc(m)+'$'+rS,true);
+    WT.v('A'+(rtT+2),'Fase sazonal',{i:true}); for(let m=0;m<12;m++) WT.f(XC(3+m)+(rtT+2),'='+PR+'!'+mc(m)+'$'+rF,{al:'center'});
+    const trimTab=(ws,W,r0,src0,rt0,tit,metaCol)=>{ W.secao(r0,tit); W.cab(r0+1,['Filial','Unidade / cidade','% filial','Q1 (Jan–Mar)','Q2 (Abr–Jun)','Q3 (Jul–Set)','Q4 (Out–Dez)','1º sem (S1)','2º sem (S2)','Total anual'].concat(metaCol?['Meta '+ab,'Gap vs. M'+String(ab).slice(2),'Var. (%)']:[]));
+      for(let i=0;i<=n;i++){ const rr=r0+2+i, s=src0+i, tot=i===n, o={fmt:FMT_R,borda:true,b:tot,fill:tot?XS.azulC:undefined}; W.f('A'+rr,'=A'+s,{b:true,borda:true,fill:o.fill}); W.f('B'+rr,tot?'=""':'=B'+s,{borda:true,fill:o.fill}); W.f('C'+rr,'=C'+s,{fmt:FMT_P,borda:true,al:'center',fill:o.fill});
+        W.f('D'+rr,'=SUM(D'+s+':F'+s+')',o); W.f('E'+rr,'=SUM(G'+s+':I'+s+')',o); W.f('F'+rr,'=SUM(J'+s+':L'+s+')',o); W.f('G'+rr,'=SUM(M'+s+':O'+s+')',o); W.f('H'+rr,'=D'+rr+'+E'+rr,o); W.f('I'+rr,'=F'+rr+'+G'+rr,o); W.f('J'+rr,'=H'+rr+'+I'+rr,o);
+        if(metaCol){ W.f('K'+rr,'=Q'+s,o); W.f('L'+rr,'=J'+rr+'-K'+rr,o); W.f('M'+rr,'=IF(K'+rr+'=0,0,J'+rr+'/K'+rr+'-1)',{fmt:FMT_P,borda:true,al:'center',b:tot,fill:o.fill}); } } };
+    trimTab(wsT,WT,rtT+4,6,rtT,'2. Consolidado trimestral e semestral por filial — transacional '+ano+' (R$)',true);
+    // industrial
+    const wsI=wb.getWorksheet('Industrial Mês x Filial'), WI=xw(wsI); fmtWs(wsI);
+    WI.titulo('A1',emp.toUpperCase()+'  |  ESTIMATIVA '+ano+' — INDUSTRIAL POR MÊS E POR FILIAL (C1 SAZONAL & C2 LINEAR)','Rateio pela coluna "Peso industrial" da aba Premissas e Resumo.');
+    WI.secao(4,'1. Industrial '+ano+' — cenário 1: curva sazonal (R$)'); const rtI1=matriz(wsI,WI,5,'I',i=>'='+PR+'!F'+(rF0+i),(i,m,rr)=>'=('+pInd+')*$C'+rr+'*'+PR+'!'+mc(m)+'$'+rS,false);
+    const rI2=rtI1+3; WI.secao(rI2,'2. Industrial '+ano+' — cenário 2: linear / ciclo longo (R$)'); const rtI2=matriz(wsI,WI,rI2+1,'I',i=>'='+PR+'!F'+(rF0+i),(i,m,rr)=>'=('+pInd+')*$C'+rr+'*'+PR+'!'+mc(m)+'$'+rLin,false);
+    const rI3=rtI2+3; WI.secao(rI3,'3. Comparativo trimestral por filial — industrial sazonal (C1) vs. linear (C2)'); WI.cab(rI3+1,['Filial','Unidade / cidade','% ind.','Q1 (C1)','Q2 (C1)','Q3 (C1)','Q4 (C1)','Q1 (C2)','Q2 (C2)','Q3 (C2)','Q4 (C2)','Total anual']);
+    for(let i=0;i<=n;i++){ const rr=rI3+2+i, s1=6+i, s2=rI2+2+i, tot=i===n, o={fmt:FMT_R,borda:true,b:tot,fill:tot?XS.azulC:undefined}; WI.f('A'+rr,'=A'+s1,{b:true,borda:true,fill:o.fill}); WI.f('B'+rr,tot?'=""':'=B'+s1,{borda:true,fill:o.fill}); WI.f('C'+rr,'=C'+s1,{fmt:FMT_P,borda:true,al:'center',fill:o.fill});
+      ['D','G','J','M'].forEach((c,k)=>{ const c2=XC(3+k*3+2); WI.f(XC(3+k)+rr,'=SUM('+c+s1+':'+c2+s1+')',o); WI.f(XC(7+k)+rr,'=SUM('+c+s2+':'+c2+s2+')',o); }); WI.f('L'+rr,'=P'+s1,o); }
+    // total geral (3 cenários)
+    const wsG=wb.getWorksheet('Total Geral Mês x Filial'), WG=xw(wsG); fmtWs(wsG);
+    WG.titulo('A1',emp.toUpperCase()+'  |  TOTAL GERAL '+ano+' POR MÊS E POR FILIAL (TRANSACIONAL + INDUSTRIAL)','Consolidação dos três recortes para decisão da diretoria: C1 sazonal puro, C2 híbrido (industrial linear) e C1 ajustado ('+P.rotAlt+').');
+    const sumCel=(rT,rI)=>(i,m)=>'='+nTR+'!'+XC(3+m)+(rT+i)+'+'+nIN+'!'+XC(3+m)+(rI+i);
+    WG.secao(4,'1. Cenário 1 — sazonal puro (transacional sazonal + industrial sazonal)'); const rtG1=matriz(wsG,WG,5,'G',i=>'=IF('+PR+'!$M$'+rFT+'=0,0,'+PR+'!M'+(rF0+i)+'/'+PR+'!$M$'+rFT+')',sumCel(6,6),true);
+    const rG2=rtG1+3; WG.secao(rG2,'2. Cenário 2 — híbrido (transacional sazonal + industrial linear)'); const rtG2=matriz(wsG,WG,rG2+1,'G',i=>'=IF('+PR+'!$M$'+rFT+'=0,0,'+PR+'!M'+(rF0+i)+'/'+PR+'!$M$'+rFT+')',sumCel(6,rI2+2),true);
+    const rG3=rtG2+3; WG.secao(rG3,'3. Cenário alternativo — C1 ajustado ('+P.rotAlt+': valor retirado do transacional, rateado pela participação transacional)'); const rtG3=matriz(wsG,WG,rG3+1,'G',i=>'=IF('+PR+'!$M$'+rFT+'=0,0,'+PR+'!M'+(rF0+i)+'/'+PR+'!$M$'+rFT+')',(i,m)=>'='+nTR+'!'+XC(3+m)+(6+i)+'-'+PR+'!$C$11*'+PR+'!E'+(rF0+i)+'*'+PR+'!'+mc(m)+'$'+rS+'+'+nIN+'!'+XC(3+m)+(6+i),true);
+    // base vertical para BI
+    const wsV=wb.getWorksheet('Base BI Vertical'), WV=xw(wsV); wsV.views=[{state:'frozen',ySplit:3,showGridLines:false}]; [8,16,9,6,7,9,9,13,10,15,15,15,15,15,15,15,10].forEach((w,i)=>wsV.getColumn(i+1).width=w);
+    WV.titulo('A1',emp.toUpperCase()+'  |  BASE VERTICALIZADA ('+(n*12)+' LINHAS: '+n+' FILIAIS × 12 MESES) — PRONTA PARA TABELA DINÂMICA / BI','Vinculada por fórmulas às abas de matriz. Use o filtro automático ou insira uma tabela dinâmica.');
+    WV.cab(3,['Filial','Unidade','Cód. emp.','Mês','Mês nº','Trimestre','Semestre','Fase sazonal','Peso saz. (%)','Transacional C1 (R$)','Ind. saz. C1 (R$)','Total C1 saz. (R$)','Ind. linear C2 (R$)','Total C2 híbrido (R$)','Total C1 ajustado (R$)','Real CMP '+ab+' (R$)','Qtd CMP '+ab]);
+    let rv=4; P.filiais.forEach((f,i)=>{ for(let m=0;m<12;m++,rv++){ const c=XC(3+m); WV.v('A'+rv,f.cod); WV.v('B'+rv,f.cidade); WV.v('C'+rv,f.emp); WV.v('D'+rv,MESES_C[m]); WV.v('E'+rv,m+1); WV.v('F'+rv,'Q'+(Math.floor(m/3)+1)); WV.v('G'+rv,m<6?'S1':'S2');
+      WV.f('H'+rv,'='+PR+'!'+mc(m)+'$'+rF); WV.f('I'+rv,'='+PR+'!'+mc(m)+'$'+rS,{fmt:FMT_P}); WV.f('J'+rv,'='+nTR+'!'+c+(6+i),{fmt:FMT_R}); WV.f('K'+rv,'='+nIN+'!'+c+(6+i),{fmt:FMT_R}); WV.f('L'+rv,'=J'+rv+'+K'+rv,{fmt:FMT_R}); WV.f('M'+rv,'='+nIN+'!'+c+(rI2+2+i),{fmt:FMT_R}); WV.f('N'+rv,'=J'+rv+'+M'+rv,{fmt:FMT_R});
+      WV.f('O'+rv,"='Total Geral Mês x Filial'!"+c+(rG3+2+i),{fmt:FMT_R}); WV.f('P'+rv,'='+nBR+'!'+XC(2+m)+(rB0+i),{fmt:FMT_R}); WV.f('Q'+rv,'='+nBR+'!'+XC(2+m)+(rU+2+i),{fmt:FMT_N}); } });
+    wsV.autoFilter='A3:Q'+(rv-1);
+    // ordem das abas como no modelo da gestora
+    wb.calcProperties.fullCalcOnLoad=true;
+    await baixarWb(wb,nomeArq('Estimativa_'+ano+'_Mensal_por_Filial_'+emp)+'.xlsx'); toast('Planilha da estimativa gerada ✔');
+  }catch(e){ erro(e); } loading(false);
+}
+
 /* ---------- TIME DO ANO SEGUINTE E META POR VENDEDOR */
 function timePlano(ano){ try{ const t=JSON.parse((S.boot.config||{})['TIME_'+ano]||'null'); return t&&Array.isArray(t.sel)?t:null; }catch(e){ return null; } }
 function blocoTime(prox,ano,V,cad,meta,prodA,ramp,T){
@@ -1256,6 +1539,7 @@ function csvEqPlano(){ const L=[['Vendedor','Situacao','Unidade','Gestor','Fatur
   const csv='﻿'+L.map(r=>r.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(';')).join('\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='equipe_planejamento.csv'; a.click(); }
 
 function renderMetas(){
+  try{ renderPremissas(); }catch(e){ console.error(e); }
   renderMetasFilial(); try{ renderEquipePlano(); }catch(e){ console.error(e); }
   if(S.gridMetas) try{ renderGridMetas(); }catch(e){ console.error(e); }
   const proj=projecaoAno(); const c=infoCorte();
@@ -1307,16 +1591,18 @@ function gerarProposta(){
   if(!ano||!anoBase) return toast('Informe o ano da meta e o ano base',true);
   const b=baseAnual(anoBase); const alvo=b.total*(1+cresc);
   // sazonalidade: histórica = peso de cada mês no ano base; se algum mês ficou sem venda, suaviza (metade histórica, metade 1/12) para nenhum mês ficar com meta zero
-  const perfilDe=pm=>{ const t=soma(pm)||1; if(saz==='lin'||!soma(pm)) return {p:Array(12).fill(1/12),suav:false}; const h=pm.map(x=>x/t); const suav=h.some(x=>x===0); return {p:suav?h.map(x=>(x+1/12)/2):h,suav}; };
+  const PG=saz==='ges'?(lerPremissas(ano)||(S.prem&&S.prem.ano===ano?S.prem:null)):null;
+  if(saz==='ges'&&!PG) toast('Não há premissas salvas para '+ano+' (card Premissas da projeção). Usando a curva histórica.',true);
+  const perfilDe=(pm,lin)=>{ if(PG){ const c=lin==='Industrial'&&PG.indCurva==='lin'?Array(12).fill(1/12):PG.saz; const t=soma(c)||1; return {p:c.map(x=>x/t),suav:false}; } const t=soma(pm)||1; if(saz==='lin'||!soma(pm)) return {p:Array(12).fill(1/12),suav:false}; const h=pm.map(x=>x/t); const suav=h.some(x=>x===0); return {p:suav?h.map(x=>(x+1/12)/2):h,suav}; };
   const pf0=perfilDe(b.pm), perfil=pf0.p;
   if(nivel==='Modelo') return gerarPropostaModelo(ano, anoBase, cresc, perfil, b);
   if(nivel==='Geral'){
     // geral = transacional + industrial, cada linha com a sua base, sazonalidade e crescimento
     const cr=id=>$(id).value===''?cresc:(+$(id).value||0)/100;
-    const L=[['Transacional',cr('mCrescT')],['Industrial',cr('mCrescI')]].filter(([lin])=>!S.f.lin||S.f.lin===lin).map(([lin,c])=>{ const bl=baseAnual(anoBase,lin); const al=bl.total*(1+c); const pf=perfilDe(bl.pm); return {n:lin,c,base:bl.total,alvo:al,suav:pf.suav,m:pf.p.map(p=>Math.round(al*p/100)*100)}; });
+    const L=[['Transacional',cr('mCrescT')],['Industrial',cr('mCrescI')]].filter(([lin])=>!S.f.lin||S.f.lin===lin).map(([lin,c])=>{ const bl=baseAnual(anoBase,lin); const al=bl.total*(1+c); const pf=perfilDe(bl.pm,lin); return {n:lin,c,base:bl.total,alvo:al,suav:pf.suav,m:pf.p.map(p=>Math.round(al*p/100)*100)}; });
     S.gridMetas={ano,nivel:'Geral',porLinha:true,fkey:chaveFiltroPlan(),filtro:descFiltroPlan(),linhas:L.map(x=>({n:x.n,m:x.m}))};
     $('mBaseInfo').style.display='block';
-    $('mBaseInfo').innerHTML=L.map(x=>'<b>'+x.n+'</b>: base '+anoBase+' '+brl(x.base)+' → meta '+ano+' com '+(x.c>=0?'+':'')+pct(x.c,1)+': <b>'+brl(x.alvo)+'</b>').join('<br>')+'<br><b>Total</b>: base '+brl(soma(L,x=>x.base))+' → <b>'+brl(soma(L,x=>x.alvo))+'</b> ('+(soma(L,x=>x.base)?((soma(L,x=>x.alvo)/soma(L,x=>x.base)-1)>=0?'+':'')+pct(soma(L,x=>x.alvo)/soma(L,x=>x.base)-1,1):'—')+'). Só equipamentos. Meses: '+(saz==='lin'?'1/12 da meta em cada mês':'proporcionais ao peso de cada mês no ano base')+'.'+(L.filter(x=>x.suav).map(x=>' '+x.n+' teve mês sem venda em '+anoBase+': sazonalidade suavizada (metade pelo histórico, metade 1/12) para nenhum mês ficar zerado.').join(''))+' Ao salvar, grava a meta por linha (transacional e industrial) e a geral (soma). '+(b.obs?esc(b.obs):'');
+    $('mBaseInfo').innerHTML=L.map(x=>'<b>'+x.n+'</b>: base '+anoBase+' '+brl(x.base)+' → meta '+ano+' com '+(x.c>=0?'+':'')+pct(x.c,1)+': <b>'+brl(x.alvo)+'</b>').join('<br>')+'<br><b>Total</b>: base '+brl(soma(L,x=>x.base))+' → <b>'+brl(soma(L,x=>x.alvo))+'</b> ('+(soma(L,x=>x.base)?((soma(L,x=>x.alvo)/soma(L,x=>x.base)-1)>=0?'+':'')+pct(soma(L,x=>x.alvo)/soma(L,x=>x.base)-1,1):'—')+'). Só equipamentos. Meses: '+(PG?'curva sazonal da gestora (premissas de '+ano+')'+(PG.indCurva==='lin'?'; industrial linear (1/12)':''):saz==='lin'?'1/12 da meta em cada mês':'proporcionais ao peso de cada mês no ano base')+'.'+(L.filter(x=>x.suav).map(x=>' '+x.n+' teve mês sem venda em '+anoBase+': sazonalidade suavizada (metade pelo histórico, metade 1/12) para nenhum mês ficar zerado.').join(''))+' Ao salvar, grava a meta por linha (transacional e industrial) e a geral (soma). '+(b.obs?esc(b.obs):'');
     return renderGridMetas();
   }
   let ents=[];
