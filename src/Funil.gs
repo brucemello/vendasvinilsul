@@ -306,19 +306,27 @@ function getModeloApresentacao() {
   return HtmlService.createHtmlOutputFromFile('ModeloPptx').getContent().trim();
 }
 
-/** Cria uma planilha Google (no Drive de quem gerou) convertendo o .xlsx montado no painel. Precisa do escopo drive.file. */
-function criarPlanilhaGoogle(nome, base64) {
-  const bytes = Utilities.base64Decode(base64);
-  const meta = { name: String(nome || 'Planilha').replace(/\.xlsx$/i, ''), mimeType: 'application/vnd.google-apps.spreadsheet' };
-  const limite = 'xx' + Utilities.getUuid().replace(/-/g, '');
-  const corpo = Utilities.newBlob('--' + limite + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) +
-    '\r\n--' + limite + '\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n').getBytes()
-    .concat(bytes).concat(Utilities.newBlob('\r\n--' + limite + '--').getBytes());
-  const res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink,name', {
-    method: 'post', contentType: 'multipart/related; boundary=' + limite, payload: corpo,
-    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+/** Cria uma planilha Google (no Drive de quem gerou) a partir da planilha montada no painel: valores, fórmulas e formatação. */
+function criarPlanilhaGoogle(json) {
+  const o = JSON.parse(json);
+  const ss = SpreadsheetApp.create(String(o.titulo || 'Planilha'));
+  // cria todas as abas antes de escrever, para as fórmulas entre abas já acharem os nomes
+  const abas = o.abas.map((a, i) => i === 0 ? ss.getSheets()[0].setName(a.nome) : ss.insertSheet(a.nome, i));
+  o.abas.forEach((a, i) => {
+    const sh = abas[i];
+    const nr = a.v.length, nc = nr ? a.v[0].length : 0; if (!nr || !nc) return;
+    if (sh.getMaxColumns() < nc) sh.insertColumnsAfter(sh.getMaxColumns(), nc - sh.getMaxColumns());
+    if (sh.getMaxRows() < nr) sh.insertRowsAfter(sh.getMaxRows(), nr - sh.getMaxRows());
+    const r = sh.getRange(1, 1, nr, nc);
+    r.setNumberFormats(a.fmt.map(l => l.map(f => f || 'General')));
+    r.setValues(a.v);
+    r.setFontWeights(a.b); r.setFontStyles(a.i); r.setFontColors(a.cor); r.setFontSizes(a.tam);
+    r.setBackgrounds(a.fundo); r.setHorizontalAlignments(a.al); r.setVerticalAlignment('middle');
+    (a.merges || []).forEach(m => { try { sh.getRange(m).merge(); } catch (e) { } });
+    (a.larg || []).forEach((w, c) => sh.setColumnWidth(c + 1, Math.round(Math.max(4, w) * 7.5)));
+    if (a.congelar) sh.setFrozenRows(a.congelar);
+    sh.setHiddenGridlines(true);
   });
-  if (res.getResponseCode() !== 200) throw new Error('Não consegui criar a planilha no Google Drive (' + res.getResponseCode() + '): ' + res.getContentText().slice(0, 300));
-  const j = JSON.parse(res.getContentText());
-  return { id: j.id, url: j.webViewLink || ('https://docs.google.com/spreadsheets/d/' + j.id + '/edit'), nome: j.name };
+  SpreadsheetApp.flush();
+  return { id: ss.getId(), url: ss.getUrl(), nome: ss.getName() };
 }

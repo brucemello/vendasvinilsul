@@ -646,7 +646,7 @@ const MOCK = {
   perguntarGemini: () => { throw new Error('Prévia: a análise com Gemini funciona depois de instalado no Apps Script.'); },
   removerVendas: (ch) => { const n=DEMO.vendas.length; DEMO.vendas=DEMO.vendas.filter(r=>!ch.includes(r[20])); return n-DEMO.vendas.length; },
   salvarMetasFilial: (ano,l) => (S.boot.metasFilial||[]).filter(r=>+r.Ano!==+ano).concat(l.map(r=>Object.assign({Ano:ano,Atualizado_Em:'agora'},r))),
-  criarPlanilhaGoogle: (nome,b64) => ({id:'demo',url:'https://docs.google.com/spreadsheets/',nome:nome+' (prévia: '+Math.round(b64.length/1024)+' KB)'}),
+  criarPlanilhaGoogle: (js) => { const o=JSON.parse(js); return {id:'demo',url:'https://docs.google.com/spreadsheets/',nome:o.titulo+' (prévia: '+o.abas.length+' abas, '+Math.round(js.length/1024)+' KB)'}; },
   chatPagina: (pag,q,h,ctx) => { const c=JSON.parse(ctx); return {resposta:'## Prévia\nNo Apps Script o Gemini responde aqui. Contexto enviado da página **'+pag+'**: '+c.conteudoDaTela.length+' caracteres de tela'+(c.dadosAgregados?' + dados agregados':'')+'.',modelo:'preview'}; },
   testarGemini: () => { throw new Error('Disponível no Apps Script.'); }, listarModelosGemini: () => ['gemini-3.6-flash','gemini-3.5-flash','gemini-3.5-flash-lite'],
   testarAutomacao: () => 'Prévia: no Apps Script este teste envia o e-mail para você.', executarAutomacaoAgora: () => 'Prévia: disparo simulado.',
@@ -1326,12 +1326,42 @@ function xw(ws){
 }
 function nomeArq(t){ return t.replace(/[\\/:*?"<>|]+/g,'').replace(/\s+/g,'_'); }
 async function baixarWb(wb,nome){ const buf=await wb.xlsx.writeBuffer(); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})); a.download=nome; document.body.appendChild(a); a.click(); a.remove(); }
+/** calcula os resultados das fórmulas (para o Excel mostrar os valores já no modo protegido) e serializa para a planilha Google */
+function calcularWb(wb){
+  const cache=new Map(), A2=a=>{ const m=/^\$?([A-Z]+)\$?(\d+)$/.exec(a); let c=0; for(const ch of m[1]) c=c*26+ch.charCodeAt(0)-64; return [+m[2],c]; };
+  const nomeCol=c=>{ let s=''; while(c>0){ const m=(c-1)%26; s=String.fromCharCode(65+m)+s; c=Math.floor((c-1)/26); } return s; };
+  const val=(sh,addr)=>{ const ws=wb.getWorksheet(sh); if(!ws) return 0; const a=addr.replace(/\$/g,''), k=sh+'!'+a; if(cache.has(k)) return cache.get(k);
+    cache.set(k,0); const c=ws.getCell(a); let v=c.value; if(v&&typeof v==='object'&&v.formula!==undefined) v=avaliar(sh,v.formula); else if(v&&typeof v==='object'&&v.richText) v=v.richText.map(x=>x.text).join(''); if(v==null) v=0; cache.set(k,v); return v; };
+  const rng=(sh,a,b)=>{ const [r1,c1]=A2(a),[r2,c2]=A2(b), out=[]; for(let r=r1;r<=r2;r++) for(let c=c1;c<=c2;c++) out.push(val(sh,nomeCol(c)+r)); return out; };
+  const num=x=>typeof x==='number'?x:(x===''||x==null?0:(isNaN(+x)?0:+x));
+  const F={SUM:(...a)=>a.flat().reduce((s,x)=>s+(typeof x==='number'?x:0),0),IF:(c,a,b)=>c?a:b,ABS:x=>Math.abs(num(x)),ROUND:(x,d)=>{ const p=Math.pow(10,d||0); return Math.round(num(x)*p)/p; },
+    TEXT:(x,f)=>{ x=num(x); if(/%/.test(f)){ const d=(String(f).split(/[.,]/)[1]||'').replace(/[^0]/g,'').length; return (x*100).toFixed(d).replace('.',',')+'%'; } return String(x); }};
+  const avaliar=(sh,f)=>{
+    // troca referências por chamadas: 'Aba'!A1:B2, Aba!A1, A1:B2, A1 (fora de strings)
+    const partes=f.split(/("(?:[^"]|"")*")/); const js=partes.map((p,i)=>{ if(i%2) return JSON.stringify(p.slice(1,-1).replace(/""/g,'"'));
+      return p.replace(/(?:(?:'([^']+)'|([A-Za-z_]\w*))!)?(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?/g,(m,q,s2,a,b)=>{
+          const aba=q||s2||sh; return b?'R('+JSON.stringify(aba)+','+JSON.stringify(a)+','+JSON.stringify(b)+')':'V('+JSON.stringify(aba)+','+JSON.stringify(a)+')'; })
+        .replace(/\b(SUM|IF|ABS|ROUND|TEXT)\(/g,'F.$1(').replace(/&/g,'+""+').replace(/<>/g,'!=').replace(/([^<>!=])=(?!=)/g,'$1==').replace(/\^/g,'**'); }).join('');
+    try{ const r=Function('F','V','R','return ('+js+');')(F,(s,a)=>val(s,a),(s,a,b)=>rng(s,a,b)); return typeof r==='number'&&!isFinite(r)?0:r; }catch(e){ return 0; } };
+  wb.eachSheet(ws=>ws.eachRow({includeEmpty:false},row=>row.eachCell({includeEmpty:false},c=>{ if(c.value&&typeof c.value==='object'&&c.value.formula!==undefined){ const r=val(ws.name,c.address); c.value={formula:c.value.formula,result:r}; } })));
+}
+function serializarWb(wb,titulo){
+  const hex=a=>a&&a.argb?'#'+String(a.argb).slice(-6):null, abas=[];
+  wb.eachSheet(ws=>{ let mr=0,mc=0; ws.eachRow({includeEmpty:false},(row,r)=>row.eachCell({includeEmpty:false},(c,col)=>{ mr=Math.max(mr,r); mc=Math.max(mc,col); }));
+    const g=(fn,d)=>[...Array(mr)].map((_,r)=>[...Array(mc)].map((_,c)=>{ const cell=ws.getRow(r+1).getCell(c+1); return fn(cell)??d; }));
+    const v=g(c=>{ const x=c.value; if(x==null) return ''; if(typeof x==='object'&&x.formula!==undefined) return '='+x.formula; if(typeof x==='object'&&x.richText) return x.richText.map(t=>t.text).join(''); return x; },'');
+    abas.push({nome:ws.name,v,fmt:g(c=>c.numFmt||null,'General'),b:g(c=>c.font&&c.font.bold?'bold':'normal','normal'),i:g(c=>c.font&&c.font.italic?'italic':'normal','normal'),cor:g(c=>c.font&&hex(c.font.color),'#000000'),
+      tam:g(c=>c.font&&c.font.size||10,10),fundo:g(c=>c.fill&&c.fill.fgColor?hex(c.fill.fgColor):null,null),al:g(c=>c.alignment&&c.alignment.horizontal||null,null),
+      merges:(ws.model.merges||[]),larg:[...Array(mc)].map((_,c)=>ws.getColumn(c+1).width||10),congelar:((ws.views||[])[0]||{}).ySplit||0});
+  });
+  return {titulo,abas};
+}
 /** entrega a planilha: download .xlsx ou planilha Google criada no Drive de quem gerou */
 async function entregarWb(wb,arq,modo,titulo){
+  calcularWb(wb);
   if(modo!=='gsheet'){ await baixarWb(wb,arq); toast('Planilha gerada ✔ (veja os downloads)'); return; }
   loading(true,'Criando a planilha no Google Drive…');
-  const buf=await wb.xlsx.writeBuffer(); let bin=''; const u8=new Uint8Array(buf); for(let i=0;i<u8.length;i+=0x8000) bin+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));
-  const r=await api('criarPlanilhaGoogle',titulo,btoa(bin));
+  const r=await api('criarPlanilhaGoogle',JSON.stringify(serializarWb(wb,titulo)));
   $('modalBody').innerHTML='<div class="row"><h3 style="margin:0">Planilha Google criada ✔</h3><span class="sp"></span><button class="btn ghost sm" onclick="fecharModal()">✕</button></div><p class="mt"><b>'+esc(r.nome)+'</b> foi criada no seu Google Drive (Meu Drive), com as fórmulas: ao mudar as células amarelas, tudo recalcula.</p><p><a class="btn pri" href="'+esc(r.url)+'" target="_blank" rel="noopener">Abrir a planilha</a></p><p class="hint">Para compartilhar com a diretoria, use o botão Compartilhar da própria planilha. Cada geração cria uma planilha nova.</p>';
   $('modal').querySelector('.modal').style.maxWidth='560px'; $('modal').classList.add('on');
 }
