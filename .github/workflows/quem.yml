@@ -1,0 +1,17 @@
+name: Conta do clasp (diagnóstico)
+on: workflow_dispatch
+jobs:
+  quem:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mostrar e-mail da conta do CLASPRC_JSON
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          printf '%s' "$CLASPRC_JSON" > c.json
+          CID=$(jq -r '.tokens.default.client_id // .oauth2ClientSettings.clientId // empty' c.json)
+          CS=$(jq -r '.tokens.default.client_secret // .oauth2ClientSettings.clientSecret // empty' c.json)
+          RT=$(jq -r '.tokens.default.refresh_token // .token.refresh_token // empty' c.json)
+          AT=$(curl -s -d client_id="$CID" -d client_secret="$CS" -d refresh_token="$RT" -d grant_type=refresh_token https://oauth2.googleapis.com/token | jq -r .access_token)
+          curl -s "https://oauth2.googleapis.com/tokeninfo?access_token=$AT" | jq -r '"Conta do clasp: " + (.email // "não disponível (escopo de e-mail ausente)")'
+          rm -f c.json
