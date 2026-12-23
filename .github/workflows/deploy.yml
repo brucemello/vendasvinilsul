@@ -15,6 +15,7 @@ jobs:
   deploy:
     name: Deploy ${{ matrix.alvo }}
     runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.opcional }}
     strategy:
       fail-fast: false
       matrix:
@@ -23,8 +24,10 @@ jobs:
             script_secret: SCRIPT_ID
             deployment_secret: DEPLOYMENT_ID
             access_var: WEBAPP_ACCESS
-            clasp_secret: CLASPRC_JSON
+            # planilha de testes do Bruce (conta TOTVS): credencial em CLASPRC_JSON_TOTVS; sem ela, tenta a CLASPRC_JSON e não trava o deploy da oficial
+            clasp_secret: CLASPRC_JSON_TOTVS
             access_padrao: DOMAIN
+            opcional: true
           - alvo: Taís
             script_secret: SCRIPT_ID_TAIS
             # A planilha oficial é de bruce.bruks@gmail.com. O Google só deixa implantar quem é do mesmo domínio do dono,
@@ -35,6 +38,7 @@ jobs:
             clasp_secret: CLASPRC_JSON_TAIS
             access_padrao: ANYONE
             auto_deploy: 'sim'
+            opcional: false
     env:
       SCRIPT_ID: ${{ secrets[matrix.script_secret] }}
       DEPLOYMENT_ID: ${{ secrets[matrix.deployment_secret] }}
@@ -101,7 +105,7 @@ jobs:
           [ "$status" -eq 0 ] && ! grep -qiE "^error|GaxiosError" deploy.log
 
       - name: Implantação automática (URL /exec fixa, atualizada a cada push)
-        if: env.DEPLOYMENT_ID == '' && matrix.auto_deploy == 'sim' && env.CONTA_PROPRIA == 'true'
+        if: env.DEPLOYMENT_ID == '' && matrix.auto_deploy == 'sim'
         run: |
           DESC="painel-auto $(git log -1 --pretty=%h) $(git log -1 --pretty=%s | cut -c1-60)"
           clasp list-deployments 2>&1 | tee dep.log || true
@@ -117,11 +121,6 @@ jobs:
           [ -n "$ID" ] || { echo "::error::Não consegui criar/atualizar a implantação automática (veja a mensagem acima)"; exit 1; }
           echo "URL fixa (sempre atualizada): https://script.google.com/macros/s/$ID/exec"
           echo "**URL do Web App (atualiza sozinha):** https://script.google.com/macros/s/$ID/exec" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Aviso (sem credencial própria)
-        if: env.DEPLOYMENT_ID == '' && matrix.auto_deploy == 'sim' && env.CONTA_PROPRIA != 'true'
-        run: |
-          echo "::warning::${{ matrix.alvo }}: só o código foi enviado. Crie o secret ${{ matrix.clasp_secret }} com o .clasprc.json da conta dona da planilha para a URL /exec atualizar sozinha."
 
       - name: Resumo
         if: always()
