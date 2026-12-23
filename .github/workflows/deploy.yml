@@ -1,6 +1,6 @@
 name: Deploy Apps Script
 
-# Publica o mesmo código nas duas planilhas (Bruce e Taís) a cada push na main.
+# Publica o código na planilha oficial (dona: bruce.bruks@gmail.com) a cada push na main e atualiza a URL /exec fixa (painel-auto).
 on:
   push:
     branches: [main]
@@ -20,14 +20,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - alvo: Bruce
-            script_secret: SCRIPT_ID
-            deployment_secret: DEPLOYMENT_ID
-            access_var: WEBAPP_ACCESS
-            # planilha de testes do Bruce (conta TOTVS): credencial em CLASPRC_JSON_TOTVS; sem ela, tenta a CLASPRC_JSON e não trava o deploy da oficial
-            clasp_secret: CLASPRC_JSON_TOTVS
-            access_padrao: DOMAIN
-            opcional: true
           - alvo: Taís
             script_secret: SCRIPT_ID_TAIS
             # A planilha oficial é de bruce.bruks@gmail.com. O Google só deixa implantar quem é do mesmo domínio do dono,
