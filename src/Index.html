@@ -1213,6 +1213,7 @@ function renderEquipePlano(){
 /* ---------- PREMISSAS DA PROJEÇÃO (gestora): sazonalidade, bases, participação por filial; gera as planilhas */
 const MESES_C=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 const FASES_SAZ=['Baixa','Intermediário','Melhora','Cai','Alto'];
+const PESO_FASE_PADRAO={'Baixa':0.065,'Intermediário':0.075,'Melhora':0.085,'Cai':0.075,'Alto':0.10};
 const FILIAL_PADRAO={'VS-SP':['SP','São Paulo','21'],'VS-PR':['PR','Curitiba','11'],'VS-GO-151':['GO','Goiânia','151'],'VS-RJ-141':['RJ','Rio de Janeiro','141'],'VS-SC':['SC','Florianópolis','61'],'VS-RS':['RS','Porto Alegre','31'],'VS-DF-191':['DF','Brasília','191'],'VS-MG-171':['MG','Uberlândia','171']};
 function premAno(){ return S.premAno||(+((S.boot.metas||[]).map(m=>+m.Ano).concat((S.boot.metasFilial||[]).map(r=>+r.Ano)).filter(a=>a>new Date().getFullYear()).sort()[0])||new Date().getFullYear()+1); }
 function lerPremissas(ano){ try{ const p=JSON.parse((S.boot.config||{})['PREMISSAS_'+ano]||'null'); return p&&p.saz?p:null; }catch(e){ return null; } }
@@ -1229,16 +1230,14 @@ function premissasPadrao(ano){
   const cad=(S.boot.unidades||[]);
   const fil=unis.map(u=>{ const d=FILIAL_PADRAO[u]||[u.replace(/^VS-/,'').replace(/-\d+$/,''),'',(u.match(/\d+$/)||[''])[0]]; const c=cad.find(x=>x.Unidade_Venda===u)||{};
     return {uni:u,cod:d[0],cidade:c.Cidade||d[1],emp:String(c.Codigo_Estoque||d[2]),pt:((B[u]||{}).nf||0)/totNF,pi:totI?((B[u]||{}).ind||0)/totI:((B[u]||{}).nf||0)/totNF}; });
-  // bases: metas por linha já salvas do ano, senão o ano base (completado com projeção)
-  const ms=(S.boot.metas||[]).filter(m=>+m.Ano===ano&&m.Nivel==='Linha');
-  const bT=ms.length?soma(ms.filter(m=>m.Nome==='Transacional'),m=>+m.Meta_Valor||0):Math.round(baseAnual(ab,'Transacional').total/100)*100;
-  const bI=ms.length?soma(ms.filter(m=>m.Nome==='Industrial'),m=>+m.Meta_Valor||0):Math.round(baseAnual(ab,'Industrial').total/100)*100;
+  // bases: realizado do ano base por linha (CMP + representação, equipamentos), com os meses que faltam projetados
+  const bT=Math.round(baseAnual(ab,'Transacional').total/100)*100, bI=Math.round(baseAnual(ab,'Industrial').total/100)*100;
   // curva: histórico do ano base arredondado a 0,5%
   const pm=baseAnual(ab).pm, t=soma(pm)||1; let saz=pm.map(x=>Math.round(x/t*200)/200); const d=Math.round((1-soma(saz))*1000)/1000; saz[saz.indexOf(Math.max(...saz))]+=d;
   const med=1/12, fases=saz.map(x=>x<med*0.85?'Baixa':x>med*1.15?'Alto':'Intermediário');
-  return {ano,anoBase:ab,baseT:bT,baseI:bI,ajT:0,ajI:0,ajAlt:0,rotAlt:'Cenário alternativo (sem ajuste)',saz:saz.map(x=>Math.round(x*1000)/1000),fases,indCurva:'lin',filiais:fil,para:'Diretoria Comercial',de:''};
+  return {ano,anoBase:ab,pesoFase:Object.assign({},PESO_FASE_PADRAO),baseT:bT,baseI:bI,ajT:0,ajI:0,ajAlt:0,rotAlt:'Cenário alternativo (sem ajuste)',saz:saz.map(x=>Math.round(x*1000)/1000),fases,indCurva:'lin',filiais:fil,para:'Diretoria Comercial',de:''};
 }
-function premEd(){ const ano=premAno(); if(!S.prem||S.prem.ano!==ano) S.prem=JSON.parse(JSON.stringify(lerPremissas(ano)||premissasPadrao(ano))); return S.prem; }
+function premEd(){ const ano=premAno(); if(!S.prem||S.prem.ano!==ano){ S.prem=JSON.parse(JSON.stringify(lerPremissas(ano)||premissasPadrao(ano))); if(!S.prem.pesoFase) S.prem.pesoFase=Object.assign({},PESO_FASE_PADRAO); } return S.prem; }
 function renderPremissas(){
   if(!$('premBox')) return;
   const P=premEd(), ano=P.ano, ab=P.anoBase, B=baseCmpUnidades(ab);
@@ -1258,8 +1257,12 @@ function renderPremissas(){
       '<label>Valor retirado no cenário alternativo (R$)'+inp('ajAlt',P.ajAlt,150,1000)+'</label><label>Nome do cenário alternativo<input value="'+esc(P.rotAlt)+'" onchange="premSet(\'rotAlt\',this.value)"></label>'+
       '<label>Para (diretoria)<input value="'+esc(P.para)+'" onchange="premSet(\'para\',this.value)"></label><label>De (gestora)<input value="'+esc(P.de)+'" placeholder="Nome e cargo" onchange="premSet(\'de\',this.value)"></label>'+
     '</div>'+
+    (()=>{ const rT=baseAnual(ab,'Transacional'), rI=baseAnual(ab,'Industrial'); const mfb=(S.boot.metasFilial||[]).filter(r=>+r.Ano===ab), mL=l=>soma(mfb.filter(r=>r.Linha===l),r=>(+r.T1||0)+(+r.T2||0)+(+r.T3||0)+(+r.T4||0));
+      const lnk=(t,a,b)=>'<a href="#" onclick="premBases('+a+','+b+');return false">'+t+'</a>';
+      return '<div class="banner info small mt" style="line-height:1.7"><b>De onde vêm as bases:</b> realizado de '+ab+' (equipamentos, CMP + representação'+(rT.obs?'; '+esc(rT.obs):'')+'): transacional <b>'+brl(rT.total)+'</b> • industrial <b>'+brl(rI.total)+'</b>. Meta oficial de '+ab+' (metas por filial): transacional '+brl(mL('Transacional'))+' • industrial '+brl(mL('Industrial'))+'.<br>Usar como base: '+lnk('realizado de '+ab,Math.round(rT.total/100)*100,Math.round(rI.total/100)*100)+(mL('Transacional')?' • '+lnk('meta de '+ab,mL('Transacional'),mL('Industrial')):'')+'. Depois aplique o crescimento nos campos de ajuste (%). Base atual: transacional '+brl(P.baseT)+' ('+(rT.total?((P.baseT/rT.total-1)>=0?'+':'')+pct(P.baseT/rT.total-1,1):'—')+' vs realizado) • industrial '+brl(P.baseI)+' ('+(rI.total?((P.baseI/rI.total-1)>=0?'+':'')+pct(P.baseI/rI.total-1,1):'—')+').</div>'; })()+
     '<div class="row mt small" style="gap:18px;flex-wrap:wrap"><span>Transacional '+ano+': <b>'+brl(T)+'</b></span><span>Industrial '+ano+': <b>'+brl(I)+'</b></span><span>Total: <b>'+brl(T+I)+'</b></span><span>Ano base para rateio e comparação: '+ab+'</span></div>'+
     '<h4 class="mt">Curva sazonal mensal '+ano+' <span class="tag '+(Math.abs(sz-1)<0.0001?'good':'bad')+'">soma '+pct(sz,1)+(Math.abs(sz-1)<0.0001?' ✔':' — ajuste para 100%')+'</span></h4>'+
+    '<div class="row small" style="gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:6px"><b>De/para fase → peso:</b>'+FASES_SAZ.map(fz=>'<span style="padding:2px 6px;border-radius:6px;'+corF(fz)+'">'+fz+' '+inp('pesoFase.'+fz,P.pesoFase[fz],58,0.1,1)+'</span>').join('')+'<button class="btn sm" onclick="premCurva(\'pelaFase\')">Aplicar pesos pelas fases</button><span class="muted">Ao trocar a fase de um mês, o peso do mês muda junto.</span></div>'+
     '<div class="row" style="gap:6px;margin-bottom:6px"><button class="btn ghost sm" onclick="premCurva(\'hist\')">Usar histórico de '+ab+'</button><button class="btn ghost sm" onclick="premCurva(\'lin\')">Linear (1/12)</button><button class="btn ghost sm" onclick="premCurva(\'fases\')">Fases automáticas pelo peso</button></div>'+
     '<div class="tbl-wrap"><table class="t"><tr><th>Mês</th>'+MESES_C.map(m=>'<th class="c">'+m+'</th>').join('')+'<th class="c">Total</th></tr>'+
       '<tr><td><b>Peso mensal (%)</b></td>'+P.saz.map((x,i)=>'<td class="c">'+inp('saz.'+i,x,62,0.1,1)+'</td>').join('')+'<td class="c"><b>'+pct(sz,1)+'</b></td></tr>'+
@@ -1277,9 +1280,15 @@ function renderPremissas(){
     '</table></div><div class="hint mt">Campos em amarelo são editáveis. Peso transacional padrão = participação no CMP do ano base; peso industrial padrão = participação nas vendas industriais. Clique em <b>Salvar premissas</b> para guardar; os botões de Excel usam o que está na tela. No Planejamento de metas, escolha a sazonalidade "Da gestora" para usar esta curva.</div>';
 }
 function premSet(path,v,pctv){ const P=premEd(); const ks=path.split('.'); let o=P; for(let i=0;i<ks.length-1;i++) o=o[ks[i]]; const k=ks[ks.length-1];
-  o[k]=pctv?(+String(v).replace(',','.')||0)/100:(typeof o[k]==='number'?(+String(v).replace(',','.')||0):v); P.sujo=true; renderPremissas(); }
+  o[k]=pctv?(+String(v).replace(',','.')||0)/100:(typeof o[k]==='number'?(+String(v).replace(',','.')||0):v);
+  // fase do mês escolhida → peso do mês pelo de/para; peso de uma fase alterado → meses dessa fase acompanham
+  if(ks[0]==='fases') P.saz[+ks[1]]=P.pesoFase[v]!=null?P.pesoFase[v]:P.saz[+ks[1]];
+  if(ks[0]==='pesoFase') P.fases.forEach((fz,i)=>{ if(fz===k) P.saz[i]=o[k]; });
+  P.sujo=true; renderPremissas(); }
+function premBases(t,i){ const P=premEd(); P.baseT=t; P.baseI=i; P.sujo=true; renderPremissas(); }
 function premCurva(t){ const P=premEd(); if(t==='lin'){ P.saz=Array(12).fill(Math.round(1/12*10000)/10000); }
-  else if(t==='hist'){ P.saz=premissasPadrao(P.ano).saz; } if(t!=='hist'||true){ const med=1/12; P.fases=P.saz.map(x=>x<med*0.85?'Baixa':x>med*1.15?'Alto':'Intermediário'); } renderPremissas(); }
+  else if(t==='pelaFase'){ P.saz=P.fases.map(fz=>P.pesoFase[fz]!=null?P.pesoFase[fz]:1/12); renderPremissas(); return; }
+  else if(t==='hist'){ P.saz=premissasPadrao(P.ano).saz; } if(t!=='hist'||true){ const op=['Baixa','Intermediário','Melhora','Alto']; P.fases=P.saz.map(x=>op.reduce((b,fz)=>Math.abs(P.pesoFase[fz]-x)<Math.abs(P.pesoFase[b]-x)?fz:b,op[0])); } renderPremissas(); }
 function premPesos(l){ const P=premEd(), d=premissasPadrao(P.ano); P.filiais.forEach(f=>{ const x=d.filiais.find(y=>y.uni===f.uni); if(x){ if(l==='t') f.pt=x.pt; else f.pi=x.pi; } }); renderPremissas(); }
 async function salvarPremissas(){ const P=premEd(); const o=Object.assign({},P); delete o.sujo; o.salvoEm=hojeISO();
   if(Math.abs(soma(P.saz)-1)>0.0005&&!confirm('A curva sazonal soma '+pct(soma(P.saz),1)+' (deveria ser 100%). Salvar mesmo assim?')) return;
